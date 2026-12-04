@@ -2,7 +2,7 @@
 
 面向浏览器端使用者与企业端技术人员的统一入口文档：
 - 普通业务用户：阅读第 1 节到第 10 节，完成文件脱敏、反脱敏、结果下载、FileBay 上传等日常操作。
-- 企业技术人员 / 系统对接工程师：阅读第 11 节到第 13 节，按入口跳转到 API 接入、私有化部署与运维文档。
+- 企业技术人员 / 系统对接工程师：阅读第 11 节到第 13 节，按入口跳转到 API 接入、私有化部署与运维文档。本机 OrbStack / Docker Compose 验证环境的重启与端口处理见第 14 节。
 
 部署与技术细节见 [DEPLOYMENT.md](./DEPLOYMENT.md)（面向管理员）；HTTP API 正式承诺与系统对接说明见 [API_REFERENCE.md](./API_REFERENCE.md)（面向对接工程师）。
 
@@ -261,3 +261,75 @@ FileBay。上传只会发生在你主动点击“确认上传”之后。
 | 对接企业知识库系统 | DEPLOYMENT.md §14 与 API_REFERENCE.md §11 |
 | 安全测试与压力测试 | DEPLOYMENT.md §15 |
 | 日常巡检、故障排查、版本升级 | DEPLOYMENT.md §16 |
+| 本机 OrbStack / docker compose 验证环境重启与端口冲突 | 本文档 §14 |
+
+## 14. 本地 OrbStack 容器化验证环境：重启与端口说明
+
+本节只适用于本机 OrbStack / Docker Compose 验证环境，不适用于客户内网的 Nginx+systemd 生产交付（生产部署见 [DEPLOYMENT.md](./DEPLOYMENT.md)）。
+
+### 14.1 当前服务与访问地址
+
+`cheersai-vault` 工程包含两个容器：`vault-runtime-api`（处理服务）与 `vault-pro-web`（浏览器页面，依赖 Runtime 健康后才启动）。
+
+| 组件 | 容器 | 容器内端口 | 本机访问地址 |
+|---|---|---|---|
+| 浏览器页面 | `cheersai-vault-web` | 5173 | http://127.0.0.1:15173 |
+| Runtime API | `cheersai-vault-runtime` | 8787 | http://127.0.0.1:18787/api/v1/health |
+
+> 页面通过容器内部地址 `vault-runtime-api:8787` 代理 `/api`，因此只调整宿主端口不影响页面与 Runtime 之间的通信。
+
+文件名、`display_name`、artifact 下载名与 `Content-Disposition` 与正文共用同一套规则和敏感词库；启用的敏感词按分类生成占位符（例如分类 `DSKB` 生成 `[DSKB]`），标准上传与 Excel 上传链路一致。
+
+### 14.2 重启步骤
+
+在工程根目录 `/Users/FYP/Documents/WorkSpace/CheersAI/subproducts/CheersAI-Vault` 执行：
+
+```bash
+docker compose restart
+```
+
+重启后等待 Runtime 健康检查通过（约 5-6 秒），再按第 14.3 节验证。容器尚不存在时改用 `docker compose up -d`。
+
+### 14.3 可用性验证
+
+```bash
+docker compose ps
+curl -sS http://127.0.0.1:18787/api/v1/health
+curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:15173/
+curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:15173/api/v1/health
+```
+
+通过标准：
+
+- `docker compose ps` 中两个容器均为 Up，`vault-runtime-api` 显示 `(healthy)`。
+- Runtime 健康检查返回 `{"status":"ready","version":"0.1.0"}`。
+- 页面、页面 `/api` 代理均返回 HTTP 200。
+
+2026-12-04 实测：重启后约 6 秒 Runtime 恢复 healthy，上述检查全部通过，日志无 error / panic 类报错。
+
+### 14.4 端口占用与本地覆盖（重要）
+
+原始 compose 默认把宿主端口 `8787`、`5173` 分别映射给 Runtime 和页面。本机这两个端口已被其他 OrbStack 容器占用：
+
+| 默认端口 | 占用容器 | 所属工程 |
+|---|---|---|
+| 8787 | `artex-artex-1` | ARTEX |
+| 5173 | `bidoda-dev` | bidoda 开发容器 |
+
+在不停止这两个工程的前提下，直接执行 `docker compose up -d` 会报 `Bind for 0.0.0.0:8787 failed: port is already allocated`。处理方式是在工程根目录新增本地覆盖文件 `docker-compose.override.yml`，只调整宿主端口，容器内部端口保持不变：
+
+```yaml
+services:
+  vault-runtime-api:
+    ports: !override
+      - "18787:8787"
+  vault-pro-web:
+    ports: !override
+      - "15173:5173"
+```
+
+该文件已通过 `.git/info/exclude` 排除，不进入版本控制，也不会出现在 `git status` 中。只要该文件存在，工程目录下的 `docker compose restart` / `up -d` / `ps` 会自动加载它，无需额外指定 `-f` 参数。
+
+### 14.5 恢复默认端口
+
+如需恢复 `8787` / `5173`，必须先停止占用端口的 `artex-artex-1` 与 `bidoda-dev`，再删除 `docker-compose.override.yml`，然后执行 `docker compose up -d` 重建容器。停止这两个容器会影响其他工程，操作前需与相关工程负责人确认。

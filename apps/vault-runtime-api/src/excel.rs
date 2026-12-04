@@ -304,7 +304,12 @@ async fn preview_handler(
 }
 
 async fn persist_handler(form: FormData, runtime: crate::Runtime) -> Result<impl Reply, Rejection> {
-    let payload = parse_excel_form(form, true).await?;
+    let mut payload = parse_excel_form(form, true).await?;
+    payload.display_name = crate::processing::mask_display_name(
+        &payload.display_name,
+        &payload.rule_ids,
+        &crate::load_sensitive_terms(&runtime, &payload.rule_ids).await?,
+    );
     let config = payload.config.ok_or_else(|| {
         crate::api_error(
             StatusCode::BAD_REQUEST,

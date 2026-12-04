@@ -6,6 +6,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
+RUNTIME_PORT="${RUNTIME_PORT:-8787}"
+WEB_PORT="${WEB_PORT:-5173}"
+
 NODE_BIN="${HOME}/.trae/binaries/node/versions/24.19.0/bin"
 if [ -d "${NODE_BIN}" ]; then
   export PATH="${NODE_BIN}:${PATH}"
@@ -30,7 +33,7 @@ if [ ! -d dist ]; then
   exit 1
 fi
 
-echo "[local-docker] (3/5) compose down to release 8787/5173 port bindings"
+echo "[local-docker] (3/5) compose down to release ${RUNTIME_PORT}/${WEB_PORT} port bindings"
 if [ -f "docker-compose.yml" ] || [ -f "compose.yaml" ]; then
   docker compose down
 else
@@ -47,7 +50,7 @@ docker compose up -d --force-recreate
 echo "[local-docker] (5/5) post-deploy smoke: health + /api/v1/excel/parse-structure column_samples contract + jobs route reachable (HTTP 4xx, not 404)"
 set +e
 for i in 1 2 3 4 5 6; do
-  H_CODE=$(curl -s -o /tmp/health_body.txt -w "%{http_code}" http://127.0.0.1:8787/api/v1/health || echo "000")
+  H_CODE=$(curl -s -o /tmp/health_body.txt -w "%{http_code}" http://127.0.0.1:${RUNTIME_PORT}/api/v1/health || echo "000")
   echo "  health attempt $i => $H_CODE"
   [ "$H_CODE" = "200" ] && break
   sleep 5
@@ -59,7 +62,7 @@ set +e
 J_CODE=$(curl -s -o /tmp/jobs_body.txt -w "%{http_code}" -X POST \
   -H "Content-Type: multipart/form-data; boundary=SMOKE" \
   --data-binary "--SMOKE--" \
-  http://127.0.0.1:8787/api/v1/excel/jobs || echo "000")
+  http://127.0.0.1:${RUNTIME_PORT}/api/v1/excel/jobs || echo "000")
 set -e
 echo "  jobs route reachability => $J_CODE (expect 400/413/422, NOT 404)"
 [ "$J_CODE" != "404" ] || {
@@ -81,7 +84,7 @@ if [ -n "${TEST_XLSX}" ] && [ -f "${TEST_XLSX}" ]; then
   echo "  using fixture ${TEST_XLSX} for parse-structure column_samples smoke"
   PARSE_BODY=$(curl -s -X POST \
     -F "file=@${TEST_XLSX};type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
-    http://127.0.0.1:8787/api/v1/excel/parse-structure || true)
+    http://127.0.0.1:${RUNTIME_PORT}/api/v1/excel/parse-structure || true)
   echo "${PARSE_BODY}" > /tmp/parse_body.json
   COL_COUNT=$(node -e 'try{const s=JSON.parse(require("fs").readFileSync("/tmp/parse_body.json","utf8"))[0];process.stdout.write(String((s.headers||[]).length))}catch(_){process.stdout.write("0")}')
   CS_LEN=$(node -e 'try{const s=JSON.parse(require("fs").readFileSync("/tmp/parse_body.json","utf8"))[0];process.stdout.write(String((s.column_samples||[]).length))}catch(_){process.stdout.write("0")}')
@@ -100,4 +103,4 @@ else
   echo "[warn] no test xlsx fixture found; skipping parse-structure column_samples assertion"
 fi
 
-echo "[local-docker] redeploy & smoke PASSED. 5173 (pro-web) / 8787 (runtime) online."
+echo "[local-docker] redeploy & smoke PASSED. ${WEB_PORT} (pro-web) / ${RUNTIME_PORT} (runtime) online."
