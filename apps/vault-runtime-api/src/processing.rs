@@ -517,4 +517,21 @@ mod tests {
 
         assert_eq!(masked, "[机密]-交付清单.txt");
     }
+
+    #[test]
+    fn mask_display_name_masks_filename_sensitive_term_with_category_placeholder() {
+        let masked = mask_display_name(
+            "张家口银行数据安全管理办法.docx",
+            &[crate::store::SENSITIVE_TERMS_RULE_ID.to_string()],
+            &[SensitiveTermDefinition {
+                id: "term-dskb".into(),
+                term: "张家口银行".into(),
+                category: "DSKB".into(),
+                enabled: true,
+            }],
+        );
+
+        assert_eq!(masked, "[DSKB]数据安全管理办法.docx");
+        assert!(!masked.contains("张家口银行"));
+    }
 }

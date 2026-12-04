@@ -557,28 +557,34 @@ async fn parse_form(
             false,
         )
     })?;
-    let sensitive_terms = if rules.iter().any(|rule| rule == store::SENSITIVE_TERMS_RULE_ID) {
-        runtime
-            .store
-            .list_sensitive_terms(None, None, true)
-            .await
-            .map_err(store_rejection)?
-            .into_iter()
-            .map(|term| engine_core::SensitiveTermDefinition {
-                id: term.id,
-                term: term.term,
-                category: term.category,
-                enabled: term.enabled,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let sensitive_terms = load_sensitive_terms(runtime, &rules).await?;
     for upload in &mut uploads {
         upload.display_name =
             processing::mask_display_name(&upload.display_name, &rules, &sensitive_terms);
     }
     Ok((uploads, rules, restore_mode))
+}
+
+pub(crate) async fn load_sensitive_terms(
+    runtime: &Runtime,
+    rules: &[String],
+) -> Result<Vec<engine_core::SensitiveTermDefinition>, Rejection> {
+    if !rules.iter().any(|rule| rule == store::SENSITIVE_TERMS_RULE_ID) {
+        return Ok(Vec::new());
+    }
+    Ok(runtime
+        .store
+        .list_sensitive_terms(None, None, true)
+        .await
+        .map_err(store_rejection)?
+        .into_iter()
+        .map(|term| engine_core::SensitiveTermDefinition {
+            id: term.id,
+            term: term.term,
+            category: term.category,
+            enabled: term.enabled,
+        })
+        .collect())
 }
 
 fn parse_rules(value: &str) -> Result<Vec<String>, Rejection> {
@@ -972,6 +978,14 @@ mod tests {
         SheetPolicy,
     };
     use calamine::{open_workbook_auto, Reader};
+
+    #[test]
+    fn artifact_download_name_keeps_masked_display_name() {
+        let download_name = artifact_download_name("[DSKB]数据安全管理办法.docx");
+        assert!(download_name.starts_with("[DSKB]数据安全管理办法"));
+        assert!(download_name.ends_with("_脱敏.md"));
+        assert!(!download_name.contains("张家口银行"));
+    }
 
     #[test]
     fn enterprise_uploads_use_the_shared_catalog_and_storage_values() {
