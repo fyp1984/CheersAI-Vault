@@ -1,0 +1,49 @@
+name: Vault installer verification
+on:
+  push:
+    branches: ['build/vault-0.1.42-uat']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      PYTHONUTF8: '1'
+      HUSKY: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.17.0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: pnpm install --frozen-lockfile
+      - name: Build installers
+        shell: pwsh
+        run: |
+          $cfg = @{build=@{beforeBuildCommand="pnpm build"}; bundle=@{createUpdaterArtifacts=$false;windows=@{nsis=@{installerIcon="icons/icon.ico";uninstallerIcon="icons/icon.ico"}}}} | ConvertTo-Json -Depth 8
+          $cfg | Set-Content -Encoding utf8 src-tauri/uat.json
+          pnpm exec tauri build --bundles nsis --config src-tauri/uat.json
+      - name: Validate Windows package
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe)
+          if ($exe.Count -ne 1 -or $exe[0].Length -lt 1000000) { throw "Missing or incomplete installer" }
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $exe[0].FullName out/CheersAI-Vault-0.1.42-Windows-x64-setup.exe
+          Get-FileHash out/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vault-Windows
+          path: out/*.exe
+          retention-days: 7
