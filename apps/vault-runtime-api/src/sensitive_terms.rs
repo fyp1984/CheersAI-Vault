@@ -84,14 +84,14 @@ where
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct ListQuery {
+pub(super) struct ListQuery {
     category: Option<String>,
     query: Option<String>,
     #[serde(default)]
     enabled_only: bool,
 }
 
-async fn list_handler(query: ListQuery, runtime: Runtime) -> Result<impl Reply, Rejection> {
+pub(super) async fn list_handler(query: ListQuery, runtime: Runtime) -> Result<impl Reply, Rejection> {
     let terms = runtime
         .store
         .list_sensitive_terms(
@@ -104,7 +104,7 @@ async fn list_handler(query: ListQuery, runtime: Runtime) -> Result<impl Reply, 
     Ok(warp::reply::json(&SensitiveTermsResponse { terms }))
 }
 
-async fn create_handler(
+pub(super) async fn create_handler(
     request: CreateSensitiveTermRequest,
     runtime: Runtime,
 ) -> Result<impl Reply, Rejection> {

@@ -97,7 +97,7 @@ fn desktop_fab_script() -> String {
             function inject() {{
                 var href = window.location.href;
                 if (href.indexOf('uat-desktop.cheersai.cloud') === -1 &&
-                    href.indexOf('uat-sso.cheersai.cloud') === -1) return;
+                    href.indexOf('sso.cheersai.cloud') === -1) return;
                 if (document.getElementById('__cheersai_fab')) return;
 
                 var fab = document.createElement('div');
@@ -586,7 +586,7 @@ pub async fn ensure_desktop_child_webview(
             if let Ok(current_url) = webview.url() {
                 let current = current_url.to_string();
                 if !current.contains("uat-desktop.cheersai.cloud")
-                    && !current.contains("uat-sso.cheersai.cloud")
+                    && !current.contains("sso.cheersai.cloud")
                 {
                     let _ = webview.navigate(desktop_url);
                 }
@@ -765,7 +765,7 @@ pub async fn open_desktop_window_with_button(app: AppHandle, url: String) -> Res
             function inject() {{
                 var href = window.location.href;
                 if (href.indexOf('uat-desktop.cheersai.cloud') === -1 &&
-                    href.indexOf('uat-sso.cheersai.cloud') === -1) return;
+                    href.indexOf('sso.cheersai.cloud') === -1) return;
                 if (document.getElementById('__cheersai_fab')) return;
 
                 var fab = document.createElement('div');
@@ -932,7 +932,7 @@ pub async fn open_desktop_window_with_button(app: AppHandle, url: String) -> Res
             }
 
             if url_str.contains("uat-desktop.cheersai.cloud")
-                || url_str.contains("uat-sso.cheersai.cloud")
+                || url_str.contains("sso.cheersai.cloud")
             {
                 let _ = window_for_inject.eval(&inject_script);
             }
@@ -1082,7 +1082,7 @@ pub async fn navigate_main_window_with_button(
                     href.indexOf('127.0.0.1') !== -1) return;
                     href.indexOf('127.0.0.1') !== -1) return;
                 if (href.indexOf('{cloud_host}') === -1 &&
-                    href.indexOf('uat-sso.cheersai.cloud') === -1) return;
+                    href.indexOf('sso.cheersai.cloud') === -1) return;
                 if (document.getElementById('__cheersai_fab')) return;
 
                 // --- 悬浮圆形按钮（吸附右侧、可拖动、悬停显示文字） ---
@@ -1275,7 +1275,7 @@ pub async fn navigate_main_window_with_button(
 
             if count <= 10 {}
             // 检测是否在目标域名
-            if url_str.contains(CLOUD_HOST) || url_str.contains("uat-sso.cheersai.cloud") {
+            if url_str.contains(CLOUD_HOST) || url_str.contains("sso.cheersai.cloud") {
                 found_target_domain = true;
                 if count <= 10 {}
                 if window_for_inject.eval(&script_clone).is_ok() {
@@ -1330,8 +1330,8 @@ pub async fn navigate_main_window_with_button(
             // 还在外部页面，继续等待
             if url_str.starts_with("https://uat-desktop.cheersai.cloud")
                 || url_str.starts_with("http://uat-desktop.cheersai.cloud")
-                || url_str.starts_with("https://uat-sso.cheersai.cloud")
-                || url_str.starts_with("http://uat-sso.cheersai.cloud")
+                || url_str.starts_with("https://sso.cheersai.cloud")
+                || url_str.starts_with("http://sso.cheersai.cloud")
             {
                 // 正常等待用户点击按钮
                 if ticks > 600 {

@@ -33,7 +33,7 @@ def sha256_of(p: Path) -> str:
 
 def run_audit(ticket: str, prd_path: Path, exit_code: int, evidence: dict, actor: str) -> int:
     try:
-        return subprocess.call(
+        return subprocess.check_call(
             [
                 sys.executable, str(SDLC_ROOT / "bin" / "audit-writer.py"),
                 "--ticket", ticket,
@@ -47,7 +47,7 @@ def run_audit(ticket: str, prd_path: Path, exit_code: int, evidence: dict, actor
             stdout=sys.stdout, stderr=sys.stderr,
         )
     except FileNotFoundError:
-        return 0
+        raise
 
 
 def main() -> int:

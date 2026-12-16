@@ -1,3 +1,4 @@
+mod note_redaction;
 mod excel;
 mod filebay;
 mod legacy_powerpoint;
@@ -323,6 +324,12 @@ fn api_error(
 pub fn routes(
     runtime: Runtime,
 ) -> impl Filter<Extract = (impl Reply,), Error = Infallible> + Clone {
+    routes_with_note(runtime, false)
+}
+
+/// The launcher may enable the ephemeral Note interface on a loopback listener.
+pub fn routes_with_note(runtime: Runtime, enable_note: bool)
+    -> impl Filter<Extract = (impl Reply,), Error = Infallible> + Clone {
     let runtime_filter = warp::any().map(move || runtime.clone());
 
     let health = warp::path!("api" / "v1" / "health")
@@ -398,6 +405,7 @@ pub fn routes(
         .and_then(download_artifact);
 
     health
+        .or(note_redaction::routes(runtime_filter.clone(), enable_note))
         .or(rules)
         .or(ocr_status)
         .or(create)

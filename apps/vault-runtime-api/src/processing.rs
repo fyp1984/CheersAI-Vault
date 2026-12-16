@@ -100,7 +100,7 @@ fn looks_like_chinese_name(candidate: &str) -> bool {
 
     if COMPOUND_CHINESE_SURNAMES
         .iter()
-        .any(|surname| candidate.starts_with(surname) && chars.len() >= surname.chars().count() + 1)
+        .any(|surname| candidate.starts_with(surname) && chars.len() > surname.chars().count())
     {
         return true;
     }

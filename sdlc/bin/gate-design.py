@@ -40,7 +40,7 @@ def sha256(p: Path) -> str:
 
 def audit(ticket: str, artifact: Path, exit_code: int, evidence: dict, actor: str):
     try:
-        return subprocess.call(
+        return subprocess.check_call(
             [
                 sys.executable, str(SDLC_ROOT / "bin" / "audit-writer.py"),
                 "--ticket", ticket, "--gate", "G2-DESIGN",
@@ -52,7 +52,7 @@ def audit(ticket: str, artifact: Path, exit_code: int, evidence: dict, actor: st
             stdout=sys.stdout, stderr=sys.stderr,
         )
     except FileNotFoundError:
-        return 0
+        raise
 
 
 def main() -> int:
