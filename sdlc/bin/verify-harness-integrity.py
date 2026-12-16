@@ -20,6 +20,7 @@ from pathlib import Path
 
 SDLC_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = SDLC_ROOT / "harnesses" / "_harness-integrity.manifest.json"
+SELF_NAME = Path(__file__).name
 
 # HE-5：Harness-as-Code 范围（包含校验脚本自身）
 SCAN_ROOTS = [
