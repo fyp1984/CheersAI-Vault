@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
 };
 
-use vault_runtime_api::{routes, Limits, Runtime};
+use vault_runtime_api::{routes_with_note, Limits, Runtime};
 use warp::Filter;
 
 /// 等待 Ctrl-C（SIGINT）或——仅 Unix 平台——SIGTERM，任一到达即返回，
@@ -69,7 +69,8 @@ async fn main() {
         .allow_headers(vec!["content-type"])
         .allow_methods(vec!["GET", "POST", "PUT", "DELETE"])
         .expose_header("X-Restored-Entity-Count");
-    let api = routes(runtime).with(cors);
+    let enable_note = bind_host.is_loopback() && std::env::var("VAULT_NOTE_REDACTION").as_deref() == Ok("1");
+    let api = routes_with_note(runtime, enable_note).with(cors);
     println!("vault-runtime-api listening on http://{bind_host}:{port}");
     warp::serve(api)
         .bind_with_graceful_shutdown((bind_host, port), shutdown_signal())

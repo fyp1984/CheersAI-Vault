@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ArrowRight } from "lucide-react";
@@ -15,29 +15,14 @@ interface PageRangeInputProps {
 const PAGEABLE_FORMATS = ['.pdf', '.docx', '.doc', '.pptx', '.ppt'];
 
 export function PageRangeInput({ fileName, fileFormat, value, onChange, totalPages }: PageRangeInputProps) {
-  const [startValue, setStartValue] = useState("");
-  const [endValue, setEndValue] = useState("");
+  const [draft, setDraft] = useState<[string, string] | null>(null);
+  const [startValue, endValue] = draft ?? (value ? [String(value[0]), String(value[1])] : ["", ""]);
   const [error, setError] = useState("");
-  const [hasUserEdited, setHasUserEdited] = useState(false);
 
   // 检查文件是否支持分页
   const isPageable = PAGEABLE_FORMATS.some(ext => 
     fileName.toLowerCase().endsWith(ext) || fileFormat.toLowerCase().includes(ext.replace('.', ''))
   );
-
-  useEffect(() => {
-    if (hasUserEdited) {
-      return;
-    }
-
-    if (value) {
-      setStartValue(String(value[0]));
-      setEndValue(String(value[1]));
-    } else {
-      setStartValue("");
-      setEndValue("");
-    }
-  }, [value, hasUserEdited]);
 
   // 如果不支持分页，不显示组件
   if (!isPageable) {
@@ -103,15 +88,13 @@ export function PageRangeInput({ fileName, fileFormat, value, onChange, totalPag
 
   const handleStartChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nextStart = e.target.value;
-    setHasUserEdited(true);
-    setStartValue(nextStart);
+    setDraft([nextStart, endValue]);
     commitRange(nextStart, endValue);
   };
 
   const handleEndChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nextEnd = e.target.value;
-    setHasUserEdited(true);
-    setEndValue(nextEnd);
+    setDraft([startValue, nextEnd]);
     commitRange(startValue, nextEnd);
   };
 

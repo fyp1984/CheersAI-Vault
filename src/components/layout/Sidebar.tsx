@@ -61,9 +61,11 @@ export function Sidebar() {
     };
   }, []);
 
-  useEffect(() => {
+  const [previousCollapsed, setPreviousCollapsed] = useState(sidebarCollapsed);
+  if (previousCollapsed !== sidebarCollapsed) {
+    setPreviousCollapsed(sidebarCollapsed);
     setHoveredItem(null);
-  }, [sidebarCollapsed]);
+  }
 
   const handleOpenDocs = () => {
     navigate("/docs");

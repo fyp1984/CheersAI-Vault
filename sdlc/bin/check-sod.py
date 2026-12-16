@@ -52,8 +52,11 @@ def main() -> int:
 
     per_actor: dict[str, set[str]] = defaultdict(set)
     for r in today_sessions(args.ticket):
-        per_actor.setdefault(r["actor_email"], set()).add(r["role"])
+        per_actor.setdefault(r["actor_email"].strip().casefold(), set()).add(r["role"])
 
+    if not per_actor or "" in per_actor:
+        print("[check-sod] Missing actor evidence")
+        return 2
     violations = []
     for email, roles in per_actor.items():
         for forbidden in FORBIDDEN_PAIRS:

@@ -6,8 +6,9 @@ export interface PreviewFile {
 }
 
 function sanitizeMaskedFileStem(fileStem: string) {
-  const sanitized = fileStem
-    .replace(/[<>:"/\\|?\x00-\x1f]/g, "_")
+  const sanitized = Array.from(fileStem, (char) =>
+    char.charCodeAt(0) < 32 || /[<>:"/\\|?]/.test(char) ? "_" : char
+  ).join("")
     .replace(/^[ .]+|[ .]+$/g, "");
 
   return sanitized || "masked_file";

@@ -1,11 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useRef, useCallback, useState, useEffect } from 'react';
 import { getGiteaStatus, updateGiteaConfig, createGiteaRepo, testGiteaConnection } from '../../services/gitea';
 import type { GiteaStatusResponse } from '../../types/gitea';
 import { tauriCommands } from '@/lib/tauri';
 import { VaultConfigSelector } from '../VaultConfigSelector';
 import type { VaultFileBayConfig } from '@/lib/vault';
 import { Button, Input, Message, Switch, Badge, Card } from '../ui/cheersai-ui';
-import { RefreshCw, Database, Lock, Upload, Download, FileJson, Lightbulb, AlertTriangle, CheckCircle } from 'lucide-react';
+import { Database, FileJson, Lightbulb, CheckCircle } from 'lucide-react';
 
 const safeError = (error: unknown, fallback: string) =>
   typeof error === 'string' && /^FILEBAY_[A-Z_]+$/.test(error) ? error : fallback;
@@ -29,14 +29,15 @@ export default function GiteaSettingsDesktop() {
     enabled: false,
   });
 
-  useEffect(() => {
-    loadStatus();
-  }, []);
+  const mounted = useRef(false);
+  const latestRequest = useRef(0);
+  const importTimer = useRef<number | undefined>(undefined);
+  const syncTimer = useRef<number | undefined>(undefined);
 
-  const loadStatus = async () => {
-    try {
-      setLoading(true);
-      const result = await getGiteaStatus();
+  const readStatus = useCallback(() => {
+    const request = ++latestRequest.current;
+    return getGiteaStatus().then((result) => {
+      if (!mounted.current || request !== latestRequest.current) return;
       setStatus(result);
 
       // 更新配置
@@ -47,8 +48,8 @@ export default function GiteaSettingsDesktop() {
         repo: result.config.repo || prev.repo,
         enabled: result.config.enabled || prev.enabled,
       }));
-
-    } catch (error) {
+    }).catch(() => {
+      if (!mounted.current || request !== latestRequest.current) return;
       console.error('Failed to load Gitea status');
       // 设置默认状态，避免一直加载
       setStatus({
@@ -63,9 +64,25 @@ export default function GiteaSettingsDesktop() {
           has_token: false,
         }
       });
-    } finally {
-      setLoading(false);
-    }
+    }).finally(() => {
+      if (mounted.current && request === latestRequest.current) setLoading(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    void readStatus();
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(importTimer.current);
+      window.clearTimeout(syncTimer.current);
+    };
+  }, [readStatus]);
+
+  const loadStatus = () => {
+    if (!mounted.current) return;
+    setLoading(true);
+    return readStatus();
   };
 
   const handleSave = async () => {
@@ -85,16 +102,19 @@ export default function GiteaSettingsDesktop() {
         repo: config.repo,
         enabled: config.enabled,
       });
+      if (!mounted.current) return;
 
       const result = await getGiteaStatus();
+      if (!mounted.current) return;
       setStatus(result);
       setConfig(prev => ({ ...prev, token: '', enabled: result.config.enabled }));
       setMessage({ type: 'success', text: '配置已保存。' });
     } catch (error) {
+      if (!mounted.current) return;
       console.error('Failed to save config');
       setMessage({ type: 'error', text: safeError(error, '保存没有成功，请稍后再试。') });
     } finally {
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   };
 
@@ -103,9 +123,12 @@ export default function GiteaSettingsDesktop() {
     setConfig({ ...config, enabled: newEnabled });
     try {
       await updateGiteaConfig({ enabled: newEnabled });
+      if (!mounted.current) return;
       const result = await getGiteaStatus();
+      if (!mounted.current) return;
       setStatus(result);
-    } catch (error) {
+    } catch {
+      if (!mounted.current) return;
       console.error('Failed to toggle enabled');
       setConfig({ ...config, enabled: !newEnabled });
     }
@@ -115,12 +138,14 @@ export default function GiteaSettingsDesktop() {
     try {
       setTesting(true);
       const result = await testGiteaConnection();
+      if (!mounted.current) return;
       setMessage({ type: 'success', text: '连接成功：' + result });
     } catch (error) {
+      if (!mounted.current) return;
       console.error('Connection test failed');
       setMessage({ type: 'error', text: safeError(error, '连接没有成功，请稍后再试。') });
     } finally {
-      setTesting(false);
+      if (mounted.current) setTesting(false);
     }
   };
 
@@ -128,6 +153,7 @@ export default function GiteaSettingsDesktop() {
     try {
       setCreating(true);
       const result = await createGiteaRepo(true);
+      if (!mounted.current) return;
 
       // 显示结果
       setMessage({ type: 'success', text: result });
@@ -135,11 +161,12 @@ export default function GiteaSettingsDesktop() {
       // 刷新状态
       await loadStatus();
     } catch (error) {
+      if (!mounted.current) return;
       console.error('Failed to create repo');
       setMessage({ type: 'error', text: safeError(error, '创建仓库没有成功，请稍后再试。') });
       await loadStatus();
     } finally {
-      setCreating(false);
+      if (mounted.current) setCreating(false);
     }
   };
 
@@ -149,6 +176,7 @@ export default function GiteaSettingsDesktop() {
       setAutoLoading(true);
       setMessage(null);
       const configStatus = await tauriCommands.readFilebayConfig();
+      if (!mounted.current) return;
 
       if (!configStatus.exists || !configStatus.config) {
         setMessage({
@@ -174,13 +202,14 @@ export default function GiteaSettingsDesktop() {
         text: `配置已自动读取：服务器 ${fileConfig.url}，用户 ${fileConfig.username}，仓库 ${fileConfig.repoName}。确认无误后，点击“保存配置”即可生效。`
       });
     } catch (error) {
+      if (!mounted.current) return;
       console.error('Failed to auto-load config');
       setMessage({
         type: 'error',
         text: safeError(error, '读取配置没有成功，请稍后再试。')
       });
     } finally {
-      setAutoLoading(false);
+      if (mounted.current) setAutoLoading(false);
     }
   };
 
@@ -191,6 +220,7 @@ export default function GiteaSettingsDesktop() {
 
       // 使用 Tauri 文件选择器
       const { open } = await import('@tauri-apps/plugin-dialog');
+      if (!mounted.current) return;
       const selected = await open({
         multiple: false,
         filters: [{
@@ -199,6 +229,7 @@ export default function GiteaSettingsDesktop() {
         }],
         title: '选择 FileBay 配置文件',
       });
+      if (!mounted.current) return;
 
       if (!selected) {
         return; // 用户取消选择
@@ -208,6 +239,7 @@ export default function GiteaSettingsDesktop() {
 
       // 导入配置文件
       const result = await tauriCommands.importFilebayConfig(filePath);
+      if (!mounted.current) return;
 
       setMessage({
         type: 'success',
@@ -215,11 +247,13 @@ export default function GiteaSettingsDesktop() {
       });
 
       // 导入成功后自动读取配置
-      setTimeout(() => {
-        handleAutoLoadConfig();
+      window.clearTimeout(importTimer.current);
+      importTimer.current = window.setTimeout(() => {
+        void handleAutoLoadConfig();
       }, 500);
 
     } catch (error) {
+      if (!mounted.current) return;
       console.error('Failed to import config');
       setMessage({
         type: 'error',
@@ -254,6 +288,7 @@ export default function GiteaSettingsDesktop() {
 
       // 调用 Tauri 命令从 Desktop webview 提取配置
       const result = await tauriCommands.extractConfigFromDesktopWebview();
+      if (!mounted.current) return;
 
       setMessage({
         type: 'success',
@@ -261,18 +296,20 @@ export default function GiteaSettingsDesktop() {
       });
 
       // 等待一会儿让配置同步完成
-      setTimeout(() => {
-        loadStatus();
+      window.clearTimeout(syncTimer.current);
+      syncTimer.current = window.setTimeout(() => {
+        void loadStatus();
       }, 1000);
 
     } catch (error) {
+      if (!mounted.current) return;
       console.error('Failed to auto-sync');
       setMessage({
         type: 'error',
         text: safeError(error, '自动同步没有成功，请稍后再试。')
       });
     } finally {
-      setAutoSyncing(false);
+      if (mounted.current) setAutoSyncing(false);
     }
   };
 
@@ -460,9 +497,9 @@ export default function GiteaSettingsDesktop() {
           <div className="flex-1">
             <h3 className="font-semibold text-success mb-2">快速配置</h3>
             <ol className="space-y-2 text-sm text-gray-700 list-decimal list-inside">
-              <li>点击左侧"CheersAI"按钮，进入 Desktop 在线工作区</li>
+              <li>点击左侧&quot;CheersAI&quot;按钮，进入 Desktop 在线工作区</li>
               <li>在 Desktop 页面访问 FileBay 设置页面</li>
-              <li>点击"下载配置文件"按钮</li>
+              <li>点击&quot;下载配置文件&quot;按钮</li>
               <li>配置会自动同步到本程序，无需手动操作</li>
             </ol>
           </div>

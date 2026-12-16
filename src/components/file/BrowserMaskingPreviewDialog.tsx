@@ -81,7 +81,6 @@ function safeDisplayName(name: string): string {
 }
 
 type ContentState =
-  | { kind: "idle" }
   | { kind: "loading" }
   | { kind: "ready"; text: string }
   | { kind: "error"; message: string };
@@ -101,34 +100,19 @@ interface BrowserMaskingPreviewDialogProps {
   lastUpdatedAt?: number | null;
 }
 
-export function BrowserMaskingPreviewDialog({
-  detail,
-  previewId,
-  onConfirm,
-  onCancel,
-  confirming,
-  cancelling,
-  confirmError,
-  cancelError,
-  elapsedMs = 0,
-  lastUpdatedAt,
-}: BrowserMaskingPreviewDialogProps) {
-  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
-  const [content, setContent] = useState<ContentState>({ kind: "idle" });
-
+function UpdatedAgo({ timestamp }: { timestamp: number }) {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!selectedFileId) {
-      setContent({ kind: "idle" });
-      return;
-    }
-    const file = detail.files.find((item) => item.file_id === selectedFileId);
-    if (!file || file.status !== "Ready") {
-      setContent({ kind: "idle" });
-      return;
-    }
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <>，最近更新 {Math.max(0, Math.floor((now - timestamp) / 1000))} 秒前</>;
+}
 
+function FileContent({ previewId, selectedFileId }: { previewId: string; selectedFileId: string }) {
+  const [content, setContent] = useState<ContentState>({ kind: "loading" });
+  useEffect(() => {
     let cancelled = false;
-    setContent({ kind: "loading" });
     void (async () => {
       const result = await fetchRuntimePreviewFileContent(previewId, selectedFileId);
       if (cancelled) return;
@@ -143,13 +127,37 @@ export function BrowserMaskingPreviewDialog({
         return;
       }
       setContent({ kind: "ready", text: result.text });
-    })();
+    })().catch(() => {
+      if (!cancelled) setContent({ kind: "error", message: "内容加载失败，请稍后重试。" });
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [previewId, selectedFileId, detail.files]);
+  }, [previewId, selectedFileId]);
 
+  if (content.kind === "loading") return <Loading size="sm" text="正在加载内容…" />;
+  if (content.kind === "error") return <p className="text-sm text-red-600">{content.message}</p>;
+  return <pre className="whitespace-pre-wrap break-words font-mono text-sm text-gray-800">{content.text}</pre>;
+}
+
+export function BrowserMaskingPreviewDialog(props: BrowserMaskingPreviewDialogProps) {
+  return <PreviewSession key={props.previewId} {...props} />;
+}
+
+function PreviewSession({
+  detail,
+  previewId,
+  onConfirm,
+  onCancel,
+  confirming,
+  cancelling,
+  confirmError,
+  cancelError,
+  elapsedMs = 0,
+  lastUpdatedAt,
+}: BrowserMaskingPreviewDialogProps) {
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const readyFiles = detail.files.filter((file) => file.status === "Ready");
   const canConfirm =
     detail.ready_count > 0 &&
@@ -201,7 +209,7 @@ export function BrowserMaskingPreviewDialog({
               <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
             </span>
             Runtime 正在处理，已等待 {Math.floor(elapsedMs / 1000)} 秒
-            {lastUpdatedAt ? `，最近更新 ${Math.floor((Date.now() - lastUpdatedAt) / 1000)} 秒前` : ""}。
+            {lastUpdatedAt ? <UpdatedAgo timestamp={lastUpdatedAt} /> : ""}。
             扫描件 PDF 的文字识别通常需要几十秒至数分钟，请保持页面打开。
           </span>
         </Message>
@@ -250,10 +258,8 @@ export function BrowserMaskingPreviewDialog({
                 {readyFiles.length > 0 ? "请选择左侧已就绪的文件查看脱敏后的内容。" : "暂无已就绪的文件可供预览。"}
               </p>
             )}
-            {selectedFileId && content.kind === "loading" && <Loading size="sm" text="正在加载内容…" />}
-            {selectedFileId && content.kind === "error" && <p className="text-sm text-red-600">{content.message}</p>}
-            {selectedFileId && content.kind === "ready" && (
-              <pre className="whitespace-pre-wrap break-words font-mono text-sm text-gray-800">{content.text}</pre>
+            {selectedFileId && readyFiles.some(file => file.file_id === selectedFileId) && (
+              <FileContent key={selectedFileId} previewId={previewId} selectedFileId={selectedFileId} />
             )}
           </div>
         </Card>

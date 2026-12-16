@@ -1,3 +1,4 @@
+/// <reference lib="es2022.error" />
 /**
  * 配置同步工具
  * 
@@ -133,7 +134,7 @@ export async function syncConfigFromAPI(): Promise<string> {
     return await syncConfigFromDesktop(config);
   } catch (error: any) {
     console.error('Failed to sync config from API:', error);
-    throw new Error(`从 API 同步配置失败: ${error.message}`);
+    throw new Error(`从 API 同步配置失败: ${error.message}`, { cause: error });
   }
 }
 

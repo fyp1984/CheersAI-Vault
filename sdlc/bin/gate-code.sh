@@ -79,43 +79,49 @@ SDLC_LINT_STRICT=${SDLC_LINT_STRICT:-warn-only}
 
 if [[ -f "package.json" ]]; then
   echo "[G3-CODE] 🔍 检测到 TypeScript/JS 前端 (lint-strict=$SDLC_LINT_STRICT)"
-  LINT_RAN=0
-  if grep -q 'lint-js:' Makefile 2>/dev/null; then
-    if [[ "$SDLC_LINT_STRICT" == "strict" ]]; then run_target ts_lint make lint-js; else echo '[G3-CODE]   ⚠️  (warn-only)  lint-js 忽略 lint 问题'; push_ev ts_lint "warn-only"; fi
-    LINT_RAN=1
-  fi
-  if [[ $LINT_RAN -eq 0 ]] && (grep -q '"lint"' package.json); then
-    if [[ "$SDLC_LINT_STRICT" == "strict" ]]; then
-      if pnpm lint >/dev/null 2>&1; then
-        push_ev ts_lint ok
-      elif npm run lint >/dev/null 2>&1; then
-        push_ev ts_lint ok
+  if [[ "$SDLC_LINT_STRICT" == strict && -f pnpm-lock.yaml ]]; then
+    for target in lint typecheck test; do
+      run_target "ts_$target" pnpm run "$target"
+    done
+  else
+    LINT_RAN=0
+    if grep -q 'lint-js:' Makefile 2>/dev/null; then
+      if [[ "$SDLC_LINT_STRICT" == "strict" ]]; then run_target ts_lint make lint-js; else echo '[G3-CODE]   ⚠️  (warn-only)  lint-js 忽略 lint 问题'; push_ev ts_lint "warn-only"; fi
+      LINT_RAN=1
+    fi
+    if [[ $LINT_RAN -eq 0 ]] && (grep -q '"lint"' package.json); then
+      if [[ "$SDLC_LINT_STRICT" == "strict" ]]; then
+        if pnpm lint >/dev/null 2>&1; then
+          push_ev ts_lint ok
+        elif npm run lint >/dev/null 2>&1; then
+          push_ev ts_lint ok
+        else
+          push_ev ts_lint fail; EXIT_CODE=5
+        fi
       else
-        push_ev ts_lint fail; EXIT_CODE=5
+        (pnpm lint >/dev/null 2>&1 || npm run lint >/dev/null 2>&1 || true)
+        push_ev ts_lint "warn-only"
       fi
-    else
-      (pnpm lint >/dev/null 2>&1 || npm run lint >/dev/null 2>&1 || true)
-      push_ev ts_lint "warn-only"
     fi
-  fi
-  if grep -q '"typecheck"' package.json || grep -q 'typecheck:' Makefile 2>/dev/null; then
-    if pnpm typecheck >/dev/null 2>&1; then
-      push_ev ts_typecheck ok
-    elif npm run typecheck >/dev/null 2>&1; then
-      push_ev ts_typecheck ok
-    else
-      push_ev ts_typecheck fail; EXIT_CODE=5
+    if grep -q '"typecheck"' package.json || grep -q 'typecheck:' Makefile 2>/dev/null; then
+      if pnpm typecheck >/dev/null 2>&1; then
+        push_ev ts_typecheck ok
+      elif npm run typecheck >/dev/null 2>&1; then
+        push_ev ts_typecheck ok
+      else
+        push_ev ts_typecheck fail; EXIT_CODE=5
+      fi
     fi
-  fi
-  TEST_RAN=0
-  if grep -q 'test:' Makefile 2>/dev/null; then run_target ts_test make test; TEST_RAN=1; fi
-  if [[ $TEST_RAN -eq 0 ]] && (grep -q '"test"' package.json); then
-    if pnpm test >/dev/null 2>&1; then
-      push_ev ts_test ok
-    elif npm test >/dev/null 2>&1; then
-      push_ev ts_test ok
-    else
-      push_ev ts_test fail; EXIT_CODE=5
+    TEST_RAN=0
+    if grep -q 'test:' Makefile 2>/dev/null; then run_target ts_test make test; TEST_RAN=1; fi
+    if [[ $TEST_RAN -eq 0 ]] && (grep -q '"test"' package.json); then
+      if pnpm test >/dev/null 2>&1; then
+        push_ev ts_test ok
+      elif npm test >/dev/null 2>&1; then
+        push_ev ts_test ok
+      else
+        push_ev ts_test fail; EXIT_CODE=5
+      fi
     fi
   fi
   # 供 evidence 记录
@@ -150,6 +156,7 @@ fi
 # 无任何语言检测
 if [[ -z "$EVIDENCE_KEYS" ]]; then
   echo "[G3-CODE] ⚠️  未识别任何主流语言构建文件，跳过具体检查（仍写入审计）"
+  EXIT_CODE=5
   push_ev fallback no-targets
 fi
 
@@ -173,6 +180,6 @@ python3 "$SDLC_ROOT/bin/audit-writer.py" \
   --actor_email "$ACTOR" --role "CD" \
   --artifact "$ABS_REPO" \
   --exit_code "$EXIT_CODE" \
-  --evidence "$EVIDENCE_JSON" || true
+  --evidence "$EVIDENCE_JSON" || exit 5
 
 exit $EXIT_CODE

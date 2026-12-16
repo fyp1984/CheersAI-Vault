@@ -16,7 +16,7 @@ import { useLogStore } from "@/store/logStore";
 import { Trash2, RefreshCw, Database, TrendingUp, Clock, FileText } from "lucide-react";
 import { cn, formatDate } from "@/lib/utils";
 import type { LogLevel } from "@/types/log";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useCallback, useState } from "react";
 import { tauriCommands } from "@/lib/tauri";
 import type { DatabaseStatistics } from "@/types/log";
 import ConfirmDialog from "@/components/common/ConfirmDialog";
@@ -52,32 +52,27 @@ export default function OperationLogDesktop() {
   const [dbInfo, setDbInfo] = useState<any>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
-  // 初始化数据库和加载数据
-  useEffect(() => {
-    const init = async () => {
-      try {
-        console.log("OperationLog: Initializing...");
-        await initializeDatabase();
-        console.log("OperationLog: Database initialized");
-        await loadStatistics();
-        console.log("OperationLog: Statistics loaded");
-        await loadDatabaseInfo();
-        console.log("OperationLog: Database info loaded");
-      } catch (error) {
-        console.error("OperationLog: Initialization failed:", error);
-      }
-    };
-    init();
-  }, []); // 移除依赖，只在组件挂载时执行一次
-
   // 加载统计信息
-  const loadStatistics = async () => {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const statsGeneration = useRef<symbol | null>(null);
+  const loadStatistics = useCallback(async () => {
+    const generation = Symbol();
+    statsGeneration.current = generation;
     try {
       console.log("Loading statistics...");
       const stats = await tauriCommands.getStatistics();
+      if (generation !== statsGeneration.current) return;
       console.log("Statistics loaded:", stats);
       setStatistics(stats);
     } catch (error) {
+      if (generation !== statsGeneration.current) return;
       console.error("Failed to load statistics:", error);
       // 设置默认统计信息，避免页面崩溃
       setStatistics({
@@ -90,16 +85,21 @@ export default function OperationLogDesktop() {
         successRate: 0
       });
     }
-  };
+  }, []);
 
   // 加载数据库信息
-  const loadDatabaseInfo = async () => {
+  const infoGeneration = useRef<symbol | null>(null);
+  const loadDatabaseInfo = useCallback(async () => {
+    const generation = Symbol();
+    infoGeneration.current = generation;
     try {
       console.log("Loading database info...");
       const info = await tauriCommands.getDatabaseInfo();
+      if (generation !== infoGeneration.current) return;
       console.log("Database info loaded:", info);
       setDbInfo(info);
     } catch (error) {
+      if (generation !== infoGeneration.current) return;
       console.error("Failed to load database info:", error);
       // 设置默认数据库信息
       setDbInfo({
@@ -109,7 +109,34 @@ export default function OperationLogDesktop() {
         log_count: 0
       });
     }
-  };
+  }, []);
+
+  // 初始化数据库和加载数据
+  useLayoutEffect(() => {
+    let active = true;
+    const init = async () => {
+      try {
+        console.log("OperationLog: Initializing...");
+        await initializeDatabase();
+        if (!active) return;
+        console.log("OperationLog: Database initialized");
+        await loadStatistics();
+        if (!active) return;
+        console.log("OperationLog: Statistics loaded");
+        await loadDatabaseInfo();
+        if (!active) return;
+        console.log("OperationLog: Database info loaded");
+      } catch (error) {
+        console.error("OperationLog: Initialization failed:", error);
+      }
+    };
+    init();
+    return () => {
+      active = false;
+      statsGeneration.current = null;
+      infoGeneration.current = null;
+    };
+  }, [initializeDatabase, loadStatistics, loadDatabaseInfo]);
 
   // 处理级别过滤
   const handleLevelFilter = async (value: string) => {
@@ -123,14 +150,18 @@ export default function OperationLogDesktop() {
   const handleRefresh = async () => {
     const filter = levelFilter === "all" ? undefined : levelFilter;
     await loadLogs(currentPage, filter);
+    if (!mounted.current) return;
     await loadStatistics();
+    if (!mounted.current) return;
     await loadDatabaseInfo();
   };
 
   // 清空日志
   const handleClearLogs = async () => {
     await clearLogs();
+    if (!mounted.current) return;
     await loadStatistics();
+    if (!mounted.current) return;
     setConfirmClearOpen(false);
   };
 

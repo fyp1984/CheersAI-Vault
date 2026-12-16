@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { CheckCircle2, ChevronLeft, Key, Unlock, UploadCloud, WifiOff } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -139,18 +139,28 @@ export default function FileUnmaskBrowser() {
     setRestoreState({ kind: "idle" });
   };
 
-  useEffect(() => {
-    invalidateRestore(`${batchId ?? ""}:${artifactId ?? ""}`);
-  }, [batchId, artifactId]);
+  const [previousBatchId, setPreviousBatchId] = useState(batchId);
+  if (previousBatchId !== batchId) {
+    setPreviousBatchId(batchId);
+    setBatchListState({ kind: "loading" });
+    setDetailState({ kind: "loading" });
+  }
 
   const currentRestoreIdentity = `${batchId ?? ""}:${artifactId ?? ""}`;
-  const visibleRestoreState: RestoreState =
-    restoreIdentityRef.current === currentRestoreIdentity ? restoreState : { kind: "idle" };
+  const [restoreIdentity, setRestoreIdentity] = useState(currentRestoreIdentity);
+  if (restoreIdentity !== currentRestoreIdentity) {
+    setRestoreIdentity(currentRestoreIdentity);
+    setRestoreState({ kind: "idle" });
+  }
+
+  useLayoutEffect(() => {
+    restoreIdentityRef.current = currentRestoreIdentity;
+    return () => { restoreGenerationRef.current += 1; };
+  }, [currentRestoreIdentity]);
 
   useEffect(() => {
     if (batchId) return;
     let cancelled = false;
-    setBatchListState({ kind: "loading" });
     void fetchRuntimeBatches().then((result) => {
       if (cancelled) return;
       if (!result.ok) {
@@ -173,7 +183,6 @@ export default function FileUnmaskBrowser() {
   useEffect(() => {
     if (!batchId) return;
     let cancelled = false;
-    setDetailState({ kind: "loading" });
     void fetchRuntimeBatch(batchId).then((result) => {
       if (cancelled) return;
       if (!result.ok) {
@@ -217,7 +226,7 @@ export default function FileUnmaskBrowser() {
   };
 
   const startRestore = async (file: RuntimeBatchFile) => {
-    if (!file.artifact_id || visibleRestoreState.kind === "restoring") return;
+    if (!file.artifact_id || restoreState.kind === "restoring") return;
     const requestGeneration = restoreGenerationRef.current;
     const requestIdentity = `${batchId ?? ""}:${file.artifact_id}`;
     setRestoreState({ kind: "restoring" });
@@ -243,7 +252,7 @@ export default function FileUnmaskBrowser() {
   };
 
   const startExcelRestore = async (file: RuntimeBatchFile) => {
-    if (!file.artifact_id || visibleRestoreState.kind === "restoring") return;
+    if (!file.artifact_id || restoreState.kind === "restoring") return;
     if (!excelPassphrase.trim()) {
       setRestoreState({ kind: "error", message: "请输入解密口令后再试。" });
       return;
@@ -493,15 +502,15 @@ export default function FileUnmaskBrowser() {
             </p>
           </Card>
 
-          {visibleRestoreState.kind === "error" && <Message type="error">{visibleRestoreState.message}</Message>}
+          {restoreState.kind === "error" && <Message type="error">{restoreState.message}</Message>}
 
-          {visibleRestoreState.kind === "success" ? (
+          {restoreState.kind === "success" ? (
             <Card className="p-5 border-green-200 bg-green-50">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
                 <div>
                   <p className="text-sm font-medium text-green-900">反脱敏成功</p>
-                  <p className="text-sm text-green-700 mt-1">已恢复 {visibleRestoreState.count} 处，已开始下载。</p>
+                  <p className="text-sm text-green-700 mt-1">已恢复 {restoreState.count} 处，已开始下载。</p>
                 </div>
               </div>
             </Card>
@@ -584,10 +593,10 @@ export default function FileUnmaskBrowser() {
                   size="lg"
                   className="w-full"
                   icon={Unlock}
-                  loading={visibleRestoreState.kind === "restoring"}
+                  loading={restoreState.kind === "restoring"}
                   onClick={() => void startExcelRestore(file)}
                 >
-                  {visibleRestoreState.kind === "restoring" ? "正在恢复…" : "开始反脱敏"}
+                  {restoreState.kind === "restoring" ? "正在恢复…" : "开始反脱敏"}
                 </Button>
               </Card>
             )
@@ -597,10 +606,10 @@ export default function FileUnmaskBrowser() {
               size="lg"
               className="w-full"
               icon={Unlock}
-              loading={visibleRestoreState.kind === "restoring"}
+              loading={restoreState.kind === "restoring"}
               onClick={() => void startRestore(file)}
             >
-              {visibleRestoreState.kind === "restoring" ? "正在恢复…" : "开始反脱敏"}
+              {restoreState.kind === "restoring" ? "正在恢复…" : "开始反脱敏"}
             </Button>
           )}
 

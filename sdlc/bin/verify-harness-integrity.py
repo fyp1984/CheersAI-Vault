@@ -20,8 +20,9 @@ from pathlib import Path
 
 SDLC_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = SDLC_ROOT / "harnesses" / "_harness-integrity.manifest.json"
+SELF_NAME = Path(__file__).name
 
-# HE-5：Harness-as-Code 范围（本脚本自身不计入 → 避免鸡生蛋）
+# HE-5：Harness-as-Code 范围（包含校验脚本自身）
 SCAN_ROOTS = [
     ("bin",      SDLC_ROOT / "bin",      True,  ["*.py", "*.sh"], True),   # recursive=True
     ("gates",    SDLC_ROOT / "gates",    False, ["*.yaml"], False),
@@ -30,7 +31,7 @@ SCAN_ROOTS = [
     ("templates",SDLC_ROOT / "templates",False, ["*.md"], False),
 ]
 
-SELF_NAME = Path(__file__).name
+
 
 
 def sha256_file(p: Path) -> str:
@@ -50,8 +51,6 @@ def collect_all() -> dict[str, str]:
             it = root.rglob(pat) if recursive else root.glob(pat)
             for f in sorted(it):
                 if not f.is_file():
-                    continue
-                if f.name == SELF_NAME:
                     continue
                 if f.name.startswith("_harness-integrity.manifest"):
                     continue
@@ -113,12 +112,7 @@ def main() -> int:
     strict_mode = (not args.warn_only)
     print(f"[verify-harness-integrity] 🔍 正在校验 {len(current)} 个 Harness-as-Code 文件 hash… (strict={strict_mode})")
 
-    # HE-5 特判：若 manifest 仍是 SEED 占位 → 视为 TD+RO 尚未双签落地 → 自动降级 --warn-only
-    seed_markers = [v for v in expected.values() if isinstance(v, str) and v.startswith("SEED-SHA256-")]
-    if seed_markers:
-        seed_files = [f for f, v in expected.items() if isinstance(v, str) and v.startswith("SEED-SHA256-")]
-        print(f"[verify-harness-integrity] ℹ️  检测到 manifest 中 {len(seed_files)} 条仍为 SEED 占位（待 TD+RO 双签后 --regen-hashes 真 hash 覆盖），本次自动降级 --warn-only。")
-        strict_mode = False
+
 
     if total_issues == 0:
         print(f"[verify-harness-integrity] ✅ Harness integrity PASS（HE-2 可复现 + HE-5 版本化）。")

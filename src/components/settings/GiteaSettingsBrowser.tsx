@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button, Message, Badge, Card, Loading } from "@/components/ui/cheersai-ui";
@@ -52,23 +52,43 @@ export default function GiteaSettingsBrowser() {
   const [createState, setCreateState] = useState<ActionState>({ kind: "idle" });
   const [confirmingCreate, setConfirmingCreate] = useState(false);
 
-  const loadStatus = useCallback(async () => {
-    setStatusState({ kind: "loading" });
-    const result = await fetchRuntimeFileBayStatus();
-    if (!result.ok) {
-      setStatusState({ kind: "error", message: describeFailure(result) });
-      return;
-    }
-    setStatusState({ kind: "ready", data: result.data });
+  const mounted = useRef(false);
+  const latestRequest = useRef(0);
+
+  const readStatus = useCallback(() => {
+    const request = ++latestRequest.current;
+    return fetchRuntimeFileBayStatus().then((result) => {
+      if (!mounted.current || request !== latestRequest.current) return;
+      if (!result.ok) {
+        setStatusState({ kind: "error", message: describeFailure(result) });
+        return;
+      }
+      setStatusState({ kind: "ready", data: result.data });
+    }).catch(() => {
+      if (mounted.current && request === latestRequest.current) {
+        setStatusState({ kind: "error", message: "当前连不上本地服务，请确认服务已启动后再试。" });
+      }
+    });
   }, []);
 
   useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
+    mounted.current = true;
+    void readStatus();
+    return () => {
+      mounted.current = false;
+    };
+  }, [readStatus]);
+
+  const loadStatus = () => {
+    if (!mounted.current) return;
+    setStatusState({ kind: "loading" });
+    return readStatus();
+  };
 
   const handleTest = async () => {
     setTestState({ kind: "busy" });
     const result = await testRuntimeFileBayConnection();
+    if (!mounted.current) return;
     if (!result.ok) {
       setTestState({ kind: "error", message: describeFailure(result) });
       return;
@@ -85,6 +105,7 @@ export default function GiteaSettingsBrowser() {
     setConfirmingCreate(false);
     setCreateState({ kind: "busy" });
     const result = await createRuntimeFileBayRepository();
+    if (!mounted.current) return;
     if (!result.ok) {
       setCreateState({ kind: "error", message: describeFailure(result) });
       return;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { flushSync } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAppStore } from "@/store/appStore";
@@ -234,7 +234,6 @@ export default function FileProcessBrowser() {
   const [submitting, setSubmitting] = useState(false);
   const [submitPhase, setSubmitPhase] = useState<"idle" | "uploading" | "submitted" | "error">("idle");
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submitStartTime, setSubmitStartTime] = useState<number | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   // multipart 上传期间阻止浏览器刷新/关闭标签页，避免在请求返回前丢失可能
@@ -259,30 +258,30 @@ export default function FileProcessBrowser() {
   // R-closeout (工作包 C): per-artifact Excel manifest members. Download
   // actions render only for kinds actually present in the manifest.
   const [excelMembers, setExcelMembers] = useState<
-    Record<string, RuntimeExcelPersistedFile[] | "loading" | "error">
+    Record<string, RuntimeExcelPersistedFile[] | "error">
   >({});
-  const excelMembersFetchedRef = useRef<Set<string>>(new Set());
+  const excelRequests = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    return () => { excelRequests.current = new Set(); };
+  }, [batchId]);
 
   useEffect(() => {
     if (!detail) return;
-    let cancelled = false;
+    const requests = excelRequests.current;
     for (const file of detail.files) {
       if (file.artifact_kind !== "excel_bundle_manifest" || !file.artifact_id) continue;
       const artifactId = file.artifact_id;
-      if (excelMembersFetchedRef.current.has(artifactId)) continue;
-      excelMembersFetchedRef.current.add(artifactId);
-      setExcelMembers((current) => ({ ...current, [artifactId]: "loading" }));
-      void fetchRuntimeExcelArtifactMembers(artifactId).then((result) => {
-        if (cancelled) return;
-        setExcelMembers((current) => ({
-          ...current,
-          [artifactId]: result.ok ? result.data.persisted_files : "error",
-        }));
-      });
+      if (requests.has(artifactId)) continue;
+      requests.add(artifactId);
+      const finish = (members: RuntimeExcelPersistedFile[] | "error") => {
+        if (requests !== excelRequests.current) return;
+        setExcelMembers(current => ({ ...current, [artifactId]: members }));
+      };
+      void fetchRuntimeExcelArtifactMembers(artifactId).then(
+        result => finish(result.ok ? result.data.persisted_files : "error"),
+        () => finish("error")
+      );
     }
-    return () => {
-      cancelled = true;
-    };
   }, [detail]);
   // 成功 retry 后自增，强制轮询 effect 重新挂载并从当前状态继续查询直到终态；
   // 轮询 effect 本身到达终态后会停止 timer，不靠这个值区分"是否终态"。
@@ -304,7 +303,6 @@ export default function FileProcessBrowser() {
     const tick = () => {
       setElapsedMs(Date.now() - start);
     };
-    tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, [submitPhase, previewId, previewDetail?.status]);
@@ -324,67 +322,99 @@ export default function FileProcessBrowser() {
     setCancelling(false);
   };
 
-  useEffect(() => {
-    invalidatePreviewActions(previewId);
+  const [previousPreviewId, setPreviousPreviewId] = useState(previewId);
+  if (previousPreviewId !== previewId) {
+    setPreviousPreviewId(previewId);
+    setElapsedMs(0);
+    setConfirming(false);
+    setCancelling(false);
+    setPreviewDetail(null);
+    setPreviewDetailError(null);
+    setPreviewConnection("ok");
+    setLastUpdatedAt(null);
+    setConfirmError(null);
+    setCancelError(null);
+    setPreviewExpired(false);
+  }
+
+  useLayoutEffect(() => {
+    previewActionIdentityRef.current = previewId;
+    return () => { previewActionGenerationRef.current += 1; };
   }, [previewId]);
 
-  const loadRules = useCallback(async () => {
-    setRulesState({ kind: "loading" });
-    const result = await fetchRuntimeRules();
-    if (!result.ok) {
-      setRulesState({
-        kind: "error",
-        message:
-          result.reason === "http"
-            ? result.message ?? "规则加载失败，请稍后重试。"
-            : "无法连接本机 Runtime，请确认服务已启动后重试。",
-      });
-      return;
-    }
-    setRulesState({ kind: "ready", rules: result.data.rules });
-    setSelectedRuleIds(
-      new Set(
-        result.data.rules
-          .filter((rule) => rule.enabled_by_default)
-          .filter((rule) => !DEFAULT_UNSELECTED_RULE_IDS.has(rule.id))
-          .map((rule) => rule.id)
-      )
-    );
+  const rulesGeneration = useRef(0);
+  const loadRules = useCallback(() => {
+    const generation = ++rulesGeneration.current;
+    return fetchRuntimeRules().then((result) => {
+      if (generation !== rulesGeneration.current) return;
+      if (!result.ok) {
+        setRulesState({
+          kind: "error",
+          message:
+            result.reason === "http"
+              ? result.message ?? "规则加载失败，请稍后重试。"
+              : "无法连接本机 Runtime，请确认服务已启动后重试。",
+        });
+        return;
+      }
+      setRulesState({ kind: "ready", rules: result.data.rules });
+      setSelectedRuleIds(
+        new Set(
+          result.data.rules
+            .filter((rule) => rule.enabled_by_default)
+            .filter((rule) => !DEFAULT_UNSELECTED_RULE_IDS.has(rule.id))
+            .map((rule) => rule.id)
+        )
+      );
+    });
   }, []);
 
   useEffect(() => {
     void loadRules();
+    return () => { rulesGeneration.current += 1; };
   }, [loadRules]);
 
-  const loadSensitiveTermsSummary = useCallback(async () => {
-    setSensitiveTermsSummary({ kind: "loading" });
-    const result = await fetchRuntimeSensitiveTermsStats();
-    if (!result.ok) {
-      setSensitiveTermsSummary({ kind: "error" });
-      return;
-    }
-    setSensitiveTermsSummary({ kind: "ready", enabledCount: result.data.enabled });
+  const sensitiveTermsSummaryGeneration = useRef(0);
+  const loadSensitiveTermsSummary = useCallback(() => {
+    const generation = ++sensitiveTermsSummaryGeneration.current;
+    return fetchRuntimeSensitiveTermsStats().then((result) => {
+      if (generation !== sensitiveTermsSummaryGeneration.current) return;
+      if (!result.ok) {
+        setSensitiveTermsSummary({ kind: "error" });
+        return;
+      }
+      setSensitiveTermsSummary({ kind: "ready", enabledCount: result.data.enabled });
+    });
   }, []);
 
   useEffect(() => {
     void loadSensitiveTermsSummary();
+    return () => { sensitiveTermsSummaryGeneration.current += 1; };
   }, [loadSensitiveTermsSummary]);
 
   // 批次轮询：只在存在 batchId 时进行；不重叠请求；到达终态或卸载时停止；
   // 网络临时失败显示"重连中"而不是把批次伪造为 Failed。
-  useEffect(() => {
-    if (!batchId) {
-      setDetail(null);
-      setDetailError(null);
-      setConnection("ok");
-      return;
+  const [pollSession, setPollSession] = useState({ batchId, pollResumeToken });
+  if (pollSession.batchId !== batchId || pollSession.pollResumeToken !== pollResumeToken) {
+    if (pollSession.batchId !== batchId) {
+      setExcelMembers({});
+      setRetryingFileId(null);
     }
-
-    let cancelled = false;
-    let timer: number | undefined;
+    setPollSession({ batchId, pollResumeToken });
     setDetail(null);
     setDetailError(null);
     setConnection("ok");
+  }
+
+  const batchGeneration = useRef(0);
+  useLayoutEffect(() => {
+    return () => { batchGeneration.current += 1; };
+  }, [batchId]);
+
+  useEffect(() => {
+    if (!batchId) return;
+    let cancelled = false;
+    let timer: number | undefined;
 
     const poll = async () => {
       if (cancelled) return;
@@ -432,28 +462,9 @@ export default function FileProcessBrowser() {
   // 404/410（过期或 Runtime 重启后不存在）单独标记为 previewExpired，不再继续
   // 轮询，也不把它伪装成某种"处理失败"状态。
   useEffect(() => {
-    if (!previewId) {
-      setPreviewDetail(null);
-      setPreviewDetailError(null);
-      setPreviewExpired(false);
-      setPreviewConnection("ok");
-      return;
-    }
-
+    if (!previewId) return;
     let cancelled = false;
     let timer: number | undefined;
-    setPreviewDetail(null);
-    setPreviewDetailError(null);
-    setPreviewConnection("ok");
-    setLastUpdatedAt(null);
-    // 新的 previewId 一律从干净状态重新开始：上一个预览会话残留的
-    // confirm/cancel 错误提示不得挂在一个全新的预览会话上。
-    setConfirmError(null);
-    setCancelError(null);
-    // 新的 previewId 一律从"未过期"状态重新开始轮询：上一个预览会话的
-    // previewExpired=true 不得残留到这次导航，否则一个刚创建的合法预览会
-    // 被错误地展示为"已过期"。
-    setPreviewExpired(false);
 
     const poll = async () => {
       if (cancelled) return;
@@ -493,7 +504,7 @@ export default function FileProcessBrowser() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [previewId]);
+  }, [previewId, setActivePreviewId]);
 
   const appendFilesToQueue = useCallback((acceptedFiles: File[]) => {
     if (acceptedFiles.length === 0) return;
@@ -692,19 +703,26 @@ export default function FileProcessBrowser() {
     queue.length > 0 && selectedRuleIds.size > 0 && !submitting && rulesState.kind === "ready";
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    // 上传仍可完成并写入会话，但离开页面后不再触发导航。
+    return () => { abortControllerRef.current = null; };
+  }, []);
 
   const generatePreview = async () => {
     if (!canSubmit) return;
     setSubmitting(true);
     setSubmitPhase("uploading");
     setSubmitError(null);
-    setSubmitStartTime(Date.now());
     setElapsedMs(0);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
       const files = queue.map((item) => item.file);
       const result = await createRuntimePreview(files, Array.from(selectedRuleIds), controller.signal);
+      if (abortControllerRef.current !== controller) {
+        if (result.ok) setActivePreviewId(result.data.preview_id);
+        return;
+      }
       if (!result.ok) {
         setSubmitPhase("error");
         setSubmitError(
@@ -725,10 +743,10 @@ export default function FileProcessBrowser() {
       // 不在这里清空（只有确认成功后才清空，见 confirmPreview）。
       // 同时把活动 previewId 写入会话级 store 与 sessionStorage，支持切页/刷新恢复。
       setActivePreviewId(result.data.preview_id);
-      setSearchParams({ preview: result.data.preview_id });
+      if (abortControllerRef.current === controller) setSearchParams({ preview: result.data.preview_id });
     } finally {
-      setSubmitting(false);
       if (abortControllerRef.current === controller) {
+        setSubmitting(false);
         abortControllerRef.current = null;
       }
     }
@@ -845,8 +863,10 @@ export default function FileProcessBrowser() {
 
   const retry = async (fileId: string) => {
     if (retryingFileId) return;
+    const generation = batchGeneration.current;
     setRetryingFileId(fileId);
     const result = await retryRuntimeFile(fileId);
+    if (generation !== batchGeneration.current) return;
     setRetryingFileId(null);
     if (!result.ok) {
       setDetailError(
@@ -1032,7 +1052,7 @@ export default function FileProcessBrowser() {
                                     </Button>
                                   )
                                 )}
-                                {excelMembers[file.artifact_id] === "loading" && (
+                                {excelMembers[file.artifact_id] === undefined && (
                                   <span className="text-xs text-gray-400">加载产物清单…</span>
                                 )}
                                 {excelMembers[file.artifact_id] === "error" && (
@@ -1229,7 +1249,7 @@ export default function FileProcessBrowser() {
                     <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                     <span>{rulesState.message}</span>
                   </div>
-                  <Button variant="secondary" size="sm" onClick={() => void loadRules()}>
+                  <Button variant="secondary" size="sm" onClick={() => { setRulesState({ kind: "loading" }); void loadRules(); }}>
                     重试
                   </Button>
                 </div>
@@ -1270,7 +1290,7 @@ export default function FileProcessBrowser() {
                           <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                           <span>敏感词库状态读取失败，请稍后再试。</span>
                         </div>
-                        <Button variant="secondary" size="sm" onClick={() => void loadSensitiveTermsSummary()}>
+                        <Button variant="secondary" size="sm" onClick={() => { setSensitiveTermsSummary({ kind: "loading" }); void loadSensitiveTermsSummary(); }}>
                           重试
                         </Button>
                       </div>

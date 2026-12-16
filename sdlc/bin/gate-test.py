@@ -17,7 +17,7 @@ SDLC_ROOT = Path(__file__).resolve().parent.parent
 
 def audit(ticket, report, exit_code, evidence, actor):
     try:
-        return subprocess.call(
+        return subprocess.check_call(
             [
                 sys.executable, str(SDLC_ROOT / "bin" / "audit-writer.py"),
                 "--ticket", ticket, "--gate", "G4-TEST",
@@ -28,7 +28,7 @@ def audit(ticket, report, exit_code, evidence, actor):
             ], stdout=sys.stdout, stderr=sys.stderr,
         )
     except FileNotFoundError:
-        return 0
+        raise
 
 
 def main() -> int:

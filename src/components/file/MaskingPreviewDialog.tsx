@@ -2,8 +2,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Eye, Save, RotateCcw, Search } from "lucide-react";
-import { useState, useEffect } from "react";
-import type { PreviewResult } from "@/types/commands";
+import { useState } from "react";
 import { FindReplaceDialog } from "./FindReplaceDialog";
 import {
   applyManualReplacementToPreviewFiles,
@@ -94,13 +93,14 @@ export function MaskingPreviewDialog({
   const [manualReplacements, setManualReplacements] = useState<ManualReplacement[]>([]);
   const [removedEntities, setRemovedEntities] = useState<Set<string>>(new Set());
 
-  // 同步 previews 状态
-  useEffect(() => {
+  const [sourcePreviews, setSourcePreviews] = useState(previews);
+  if (sourcePreviews !== previews) {
+    setSourcePreviews(previews);
     setModifiedPreviews(previews);
     setManualReplacements([]);
     setCurrentFileIndex(0);
     setRemovedEntities(new Set());
-  }, [previews]);
+  }
 
   if (!previews || previews.length === 0) {
     console.log('MaskingPreviewDialog: No previews');

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,10 +15,7 @@ import {
   EyeOff,
   Save,
   RefreshCw,
-  Info,
   CheckCircle2,
-  AlertTriangle,
-  XCircle,
   Users,
 } from "lucide-react";
 import {
@@ -93,27 +90,46 @@ export default function SandboxManagerBrowser() {
   const [clearingPin, setClearingPin] = useState(false);
   const [locking, setLocking] = useState(false);
 
-  const loadStatus = useCallback(async () => {
-    setLoadState((current) => (current === "ready" ? current : "loading"));
-    const result = await fetchRuntimeSandboxStatus();
-    if (!result.ok) {
-      setLoadErrorMessage(describeSandboxLoadFailure(result));
-      setLoadState("error");
-      return;
-    }
-    setStatus(result.data);
-    setLoadErrorMessage(null);
-    setLoadState("ready");
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
   }, []);
 
-  useEffect(() => {
+  const requestGenerationRef = useRef<symbol | null>(null);
+  const loadStatus = useCallback(() => {
+    const generation = Symbol();
+    requestGenerationRef.current = generation;
+    return fetchRuntimeSandboxStatus().then((result) => {
+      if (generation !== requestGenerationRef.current) return;
+      if (!result.ok) {
+        setLoadErrorMessage(describeSandboxLoadFailure(result));
+        setLoadState("error");
+        return;
+      }
+      setStatus(result.data);
+      setLoadErrorMessage(null);
+      setLoadState("ready");
+    });
+  }, []);
+
+  useLayoutEffect(() => {
     void loadStatus();
+    return () => {
+      requestGenerationRef.current = null;
+    };
   }, [loadStatus]);
+
   const handleUnlock = async () => {
     if (!unlockPin) return;
+    const action = Symbol();
+    requestGenerationRef.current = action;
     setUnlocking(true);
     try {
       const result = await unlockRuntimeSandbox({ pin: unlockPin });
+      if (requestGenerationRef.current !== action) return;
       setUnlockPin("");
       if (!result.ok) {
         setToast({ message: describeSandboxFailure(result, "解锁失败"), type: "error" });
@@ -123,14 +139,17 @@ export default function SandboxManagerBrowser() {
       setStatus(result.data);
       setToast({ message: "沙箱已解锁，现在可以继续操作。", type: "success" });
     } finally {
-      setUnlocking(false);
+      if (mounted.current) setUnlocking(false);
     }
   };
 
   const handleLock = async () => {
+    const action = Symbol();
+    requestGenerationRef.current = action;
     setLocking(true);
     try {
       const result = await lockRuntimeSandbox();
+      if (requestGenerationRef.current !== action) return;
       if (!result.ok) {
         setToast({ message: describeSandboxFailure(result, "锁定失败"), type: "error" });
         return;
@@ -138,7 +157,7 @@ export default function SandboxManagerBrowser() {
       setStatus(result.data);
       setToast({ message: "沙箱已锁定。", type: "success" });
     } finally {
-      setLocking(false);
+      if (mounted.current) setLocking(false);
     }
   };
 
@@ -152,12 +171,15 @@ export default function SandboxManagerBrowser() {
       return;
     }
 
+    const action = Symbol();
+    requestGenerationRef.current = action;
     setSavingPin(true);
     try {
       const result = await setRuntimeSandboxPin({
         new_pin: newPin,
         current_pin: status?.pin_configured ? currentPin : undefined,
       });
+      if (requestGenerationRef.current !== action) return;
       if (!result.ok) {
         setToast({ message: describeSandboxFailure(result, "PIN 设置失败"), type: "error" });
         await loadStatus();
@@ -170,7 +192,7 @@ export default function SandboxManagerBrowser() {
       setShowSetPins(false);
       setToast({ message: "PIN 已设置完成，沙箱已自动锁定。", type: "success" });
     } finally {
-      setSavingPin(false);
+      if (mounted.current) setSavingPin(false);
     }
   };
 
@@ -179,9 +201,12 @@ export default function SandboxManagerBrowser() {
       setToast({ message: "请先输入当前 PIN，再清除 PIN。", type: "warning" });
       return;
     }
+    const action = Symbol();
+    requestGenerationRef.current = action;
     setClearingPin(true);
     try {
       const result = await clearRuntimeSandboxPin({ current_pin: currentPin });
+      if (requestGenerationRef.current !== action) return;
       setCurrentPin("");
       if (!result.ok) {
         setToast({ message: describeSandboxFailure(result, "清除 PIN 失败"), type: "error" });
@@ -191,7 +216,7 @@ export default function SandboxManagerBrowser() {
       setStatus(result.data);
       setToast({ message: "PIN 已清除。", type: "success" });
     } finally {
-      setClearingPin(false);
+      if (mounted.current) setClearingPin(false);
     }
   };
 
@@ -208,7 +233,7 @@ export default function SandboxManagerBrowser() {
             >
               <div className="flex items-center justify-between gap-4">
                 <span>{loadErrorMessage ?? LOAD_ERROR_TEXT}</span>
-                <Button size="sm" onClick={() => void loadStatus()}>
+                <Button size="sm" onClick={() => { setLoadState("loading"); void loadStatus(); }}>
                   <RefreshCw className="mr-1 h-4 w-4" />
                   重新加载
                 </Button>

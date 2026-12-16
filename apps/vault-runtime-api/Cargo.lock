@@ -3083,6 +3083,7 @@ dependencies = [
  "filebay-core",
  "futures-util",
  "hmac",
+ "lzma-sys",
  "once_cell",
  "pbkdf2 0.12.2",
  "rand 0.8.7",
