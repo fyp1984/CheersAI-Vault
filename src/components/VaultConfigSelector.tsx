@@ -5,10 +5,9 @@
  * 遵循 CheersAI UI 规范 v1.0
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { 
   listVaultConfigs, 
-  checkVaultDbExists, 
   getVaultDbStats,
   VaultFileBayConfig,
   VaultDbStats 
@@ -25,22 +24,21 @@ export function VaultConfigSelector({
   autoSelectSingle = true 
 }: VaultConfigSelectorProps) {
   const [configs, setConfigs] = useState<VaultFileBayConfig[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<VaultDbStats | null>(null);
   const [selectedConfig, setSelectedConfig] = useState<VaultFileBayConfig | null>(null);
 
+  const request = useRef({ id: 0 });
+  const selection = useRef({ autoSelectSingle, onConfigSelected });
   useEffect(() => {
-    loadConfigs();
-  }, []);
+    selection.current = { autoSelectSingle, onConfigSelected };
+  }, [autoSelectSingle, onConfigSelected]);
 
-  const loadConfigs = async () => {
-    setLoading(true);
-    setError(null);
-    
-    try {
-      // 获取数据库统计信息
-      const dbStats = await getVaultDbStats();
+  const loadConfigs = () => {
+    const id = ++request.current.id;
+    return getVaultDbStats().then(async (dbStats) => {
+      if (id !== request.current.id) return;
       setStats(dbStats);
       
       if (!dbStats.exists) {
@@ -55,19 +53,34 @@ export function VaultConfigSelector({
       
       // 加载配置列表
       const configList = await listVaultConfigs();
+      if (id !== request.current.id) return;
       setConfigs(configList);
       
       // 如果只有一个配置且启用自动选择，自动选择它
+      const { autoSelectSingle, onConfigSelected } = selection.current;
       if (configList.length === 1 && autoSelectSingle) {
         setSelectedConfig(configList[0]);
         onConfigSelected(configList[0]);
       }
-    } catch (err: any) {
+    }).catch((err) => {
+      if (id !== request.current.id) return;
       console.error('Failed to load Vault configs:', err);
-      setError(err.toString());
-    } finally {
-      setLoading(false);
-    }
+      setError(String(err));
+    }).finally(() => {
+      if (id === request.current.id) setLoading(false);
+    });
+  };
+
+  useEffect(() => {
+    void loadConfigs();
+    const requests = request.current;
+    return () => { requests.id++; };
+  }, []);
+
+  const reload = () => {
+    setLoading(true);
+    setError(null);
+    void loadConfigs();
   };
 
   const handleSelectConfig = (config: VaultFileBayConfig) => {
@@ -131,14 +144,14 @@ export function VaultConfigSelector({
               访问同步页面: 
               <code className="bg-warning/20 px-2 py-0.5 rounded ml-1 text-xs">http://localhost:3000/sync-config</code>
             </li>
-            <li>点击 <strong>"开始同步"</strong> 按钮</li>
+            <li>点击 <strong>&quot;开始同步&quot;</strong> 按钮</li>
             <li>等待同步完成</li>
-            <li>返回此应用，点击下面的 <strong>"重新加载"</strong> 按钮</li>
+            <li>返回此应用，点击下面的 <strong>&quot;重新加载&quot;</strong> 按钮</li>
           </ol>
         </div>
         
         <button
-          onClick={loadConfigs}
+          onClick={reload}
           className="w-full bg-primary text-white py-2.5 px-4 rounded-lg hover:bg-primary-dark transition-colors duration-200 font-medium text-sm flex items-center justify-center gap-2"
         >
           <RefreshCw className="w-4 h-4" />
@@ -153,7 +166,7 @@ export function VaultConfigSelector({
       <div className="p-6 bg-gray-50 border border-gray-200 rounded-lg">
         <p className="text-sm text-gray-600 mb-4">没有找到配置</p>
         <button
-          onClick={loadConfigs}
+          onClick={reload}
           className="w-full bg-primary text-white py-2.5 px-4 rounded-lg hover:bg-primary-dark transition-colors duration-200 font-medium text-sm flex items-center justify-center gap-2"
         >
           <RefreshCw className="w-4 h-4" />
@@ -180,7 +193,7 @@ export function VaultConfigSelector({
           )}
         </div>
         <button
-          onClick={loadConfigs}
+          onClick={reload}
           className="text-sm text-primary hover:text-primary-dark font-medium flex items-center gap-1.5 transition-colors duration-200"
         >
           <RefreshCw className="w-4 h-4" />

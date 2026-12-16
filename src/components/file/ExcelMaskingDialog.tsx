@@ -456,8 +456,8 @@ export default function ExcelMaskingDialog({
   );
 
   const [activeTab, setActiveTab] = useState("retain");
-  const [loading, setLoading] = useState(false);
-  const [loadingProgress, setLoadingProgress] = useState(0);
+  const [source, setSource] = useState({ open, primaryFile, primaryPath, onParseStructure });
+  const [loading, setLoading] = useState(open);
   const [sheets, setSheets] = useState<SheetDef[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>("");
 
@@ -478,27 +478,7 @@ export default function ExcelMaskingDialog({
   const handleKeyModeChange = useCallback((mode: EncSourceKeyMode) => {
     setKeyMode(mode);
     setSecondaryPassphrase((prev) => nextSecondaryPassphraseForKeyMode(mode, prev));
-  }, []);
-
-  // TASK-EXCEL-SANDBOX-PASSPHRASE-CLIENT-CLOSEOUT-001 (AC-3/AC-5): on open,
-  // or whenever the default encryption passphrase becomes unavailable while
-  // the dialog is open, a stale reuse-mode selection must not survive — the
-  // mode falls back to the independent secondary passphrase automatically
-  // (and the stale in-memory secondary value is reset). When a passphrase
-  // becomes available again the user's current choice is never overridden.
-  useEffect(() => {
-    const next = nextKeyModeForSandboxAvailability(
-      open,
-      sandboxPassphraseAvailable,
-      keyMode
-    );
-    if (next.keyMode !== keyMode) {
-      setKeyMode(next.keyMode);
-    }
-    if (next.resetSecondaryPassphrase) {
-      setSecondaryPassphrase("");
-    }
-  }, [open, sandboxPassphraseAvailable, keyMode]);
+  }, [setKeyMode, setSecondaryPassphrase]);
 
   const [columnRules, setColumnRules] = useState<ColumnMaskRule[]>([]);
   const [cellOverrides, setCellOverrides] = useState<CellOverrideRule[]>([]);
@@ -518,43 +498,37 @@ export default function ExcelMaskingDialog({
 
   const [confirmSecondCheck, setConfirmSecondCheck] = useState(false);
 
+  const retainDefault = open ? Boolean(privacy.excelDefaultRetainEncryptedSource) : null;
+  const [previousDefault, setPreviousDefault] = useState(retainDefault);
+  const submitId = useRef({ id: 0 });
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setLoading(true);
-    setLoadingProgress(10);
-    setPreviewError(null);
-    const load = primaryFile
-      ? (onParseStructure
-          ? onParseStructure(primaryFile)
-          : Promise.reject(new Error("Browser parse adapter missing")))
-      : primaryPath
-        ? tauriCommands.excelParseStructure(primaryPath)
-        : Promise.resolve([]);
-    load
+    async function load() {
+      if (primaryFile) {
+        if (!onParseStructure) throw new Error("Browser parse adapter missing");
+        return onParseStructure(primaryFile);
+      }
+      return primaryPath ? tauriCommands.excelParseStructure(primaryPath) : [];
+    }
+    void load()
       .then((defs) => {
         if (cancelled) return;
         setSheets(defs);
         setSelectedSheet(defs[0]?.name ?? "");
-        setLoadingProgress(100);
       })
       .catch(() => {
         if (cancelled) return;
         setSheets([]);
+        setSelectedSheet("");
       })
       .finally(() => {
-        if (cancelled) return;
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [open, primaryFile, primaryPath, onParseStructure]);
-
-  useEffect(() => {
-    if (!open) return;
-    setRetainChecked(Boolean(privacy.excelDefaultRetainEncryptedSource));
-  }, [open, privacy.excelDefaultRetainEncryptedSource]);
 
   const currentSheetDef = useMemo(
     () => sheets.find((s) => s.name === selectedSheet),
@@ -669,7 +643,14 @@ export default function ExcelMaskingDialog({
     );
     setOverrideCellInput("");
     setOverrideReplacement("");
-  }, [overrideCellInput, overrideStrategy, overrideReplacement, selectedSheet]);
+  }, [
+    overrideCellInput,
+    overrideStrategy,
+    overrideReplacement,
+    selectedSheet,
+    setOverrideCellInput,
+    setOverrideReplacement,
+  ]);
 
   const removeCellOverride = useCallback((idx: number) => {
     setCellOverrides((prev) => prev.filter((_, i) => i !== idx));
@@ -720,11 +701,19 @@ export default function ExcelMaskingDialog({
   // request resolves after a newer one and clobbers it with stale data: each
   // call claims the next id, and a response is only applied if its id is
   // still the most recently issued one by the time it resolves.
-  const previewRequestIdRef = useRef(0);
+  const previewRequestIdRef = useRef({ id: 0 });
+  useEffect(() => {
+    const previewRequests = previewRequestIdRef.current;
+    const submissions = submitId.current;
+    return () => {
+      previewRequests.id++;
+      submissions.id++;
+    };
+  }, [open, primaryFile, primaryPath]);
 
   const loadPreview = useCallback(async () => {
     if (!primaryFile && !primaryPath) return;
-    const requestId = ++previewRequestIdRef.current;
+    const requestId = ++previewRequestIdRef.current.id;
     setPreviewLoading(true);
     setPreviewError(null);
     try {
@@ -741,16 +730,16 @@ export default function ExcelMaskingDialog({
           ? await onPreviewMasking(primaryFile, config, 20)
           : null
         : await tauriCommands.excelPreviewMasking(config, 20, defaultPassphrase);
-      if (isStalePreviewResponse(requestId, previewRequestIdRef.current)) return;
+      if (isStalePreviewResponse(requestId, previewRequestIdRef.current.id)) return;
       setPreview(res);
     } catch (error) {
-      if (isStalePreviewResponse(requestId, previewRequestIdRef.current)) return;
+      if (isStalePreviewResponse(requestId, previewRequestIdRef.current.id)) return;
       setPreview(null);
       // R-closeout (工作包 D): 首个失败层（预览加载）的最小修复——不再静默
       // 吞错，展示分类后的固定安全文案。
       setPreviewError(excelPreviewFailureMessage(error));
     } finally {
-      if (!isStalePreviewResponse(requestId, previewRequestIdRef.current)) {
+      if (!isStalePreviewResponse(requestId, previewRequestIdRef.current.id)) {
         setPreviewLoading(false);
       }
     }
@@ -763,23 +752,59 @@ export default function ExcelMaskingDialog({
     onPreviewMasking,
     defaultPassphrase,
     buildConfigs,
+    setPreview,
+    setPreviewLoading,
+    setPreviewError,
   ]);
 
-  const handleConfirm = useCallback(async () => {
+  const handleConfirm = async () => {
     if (!canConfirm) return;
     setSubmitError(null);
+    const id = ++submitId.current.id;
     setSubmitting(true);
     try {
       const configs = buildConfigs();
       await onConfirm(configs, defaultOutputDir);
     } catch (error) {
+      if (id !== submitId.current.id) return;
       setSubmitError(
         normalizeCaughtRuntimeErrorMessage(error, "Excel 脱敏执行失败，请稍后重试。")
       );
     } finally {
-      setSubmitting(false);
+      if (id === submitId.current.id) setSubmitting(false);
     }
-  }, [canConfirm, buildConfigs, onConfirm, defaultOutputDir]);
+  };
+
+  // TASK-EXCEL-SANDBOX-PASSPHRASE-CLIENT-CLOSEOUT-001 (AC-3/AC-5): on open,
+  // or whenever the default encryption passphrase becomes unavailable while
+  // the dialog is open, a stale reuse-mode selection must not survive — the
+  // mode falls back to the independent secondary passphrase automatically
+  // (and the stale in-memory secondary value is reset). When a passphrase
+  // becomes available again the user's current choice is never overridden.
+  const next = nextKeyModeForSandboxAvailability(open, sandboxPassphraseAvailable, keyMode);
+  if (next.keyMode !== keyMode) {
+    setKeyMode(next.keyMode);
+    if (next.resetSecondaryPassphrase) setSecondaryPassphrase("");
+  }
+
+  if (previousDefault !== retainDefault) {
+    setPreviousDefault(retainDefault);
+    if (retainDefault !== null) setRetainChecked(retainDefault);
+  }
+
+  const fileChanged = source.open !== open || source.primaryFile !== primaryFile ||
+    source.primaryPath !== primaryPath;
+  if (fileChanged || source.onParseStructure !== onParseStructure) {
+    setSource({ open, primaryFile, primaryPath, onParseStructure });
+    setLoading(open);
+    setPreviewError(null);
+    if (fileChanged) {
+      setPreview(null);
+      setPreviewLoading(false);
+      setSubmitting(false);
+      setSubmitError(null);
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -801,7 +826,7 @@ export default function ExcelMaskingDialog({
 
         {loading ? (
           <div className="py-12 px-6 space-y-4">
-            <Progress value={loadingProgress} />
+            <Progress value={10} />
             <p className="text-xs text-gray-500 text-center">
               正在解析 Excel 结构...
             </p>

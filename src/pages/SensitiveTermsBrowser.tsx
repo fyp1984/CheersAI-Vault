@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -8,14 +8,12 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import {
-  AlertTriangle,
   Plus,
   Trash2,
   Search,
   Download,
   Upload,
   ChevronUp,
-  Lightbulb,
   FileSpreadsheet,
   Pencil,
   RefreshCw,
@@ -103,14 +101,23 @@ export default function SensitiveTermsBrowser() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
   const [sortBy, setSortBy] = useState<"time" | "alpha">("time");
-  const requestGenerationRef = useRef(0);
-  const latestScopeRef = useRef<SensitiveTermsRequestScope>({ category: "", query: "" });
-  latestScopeRef.current = { category: selectedCategory, query: searchQuery.trim() };
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const loadData = async (scope = latestScopeRef.current) => {
-    const requestGeneration = ++requestGenerationRef.current;
-    setLoadState((current) => (current === "ready" ? current : "loading"));
-    setLoadErrorMessage(null);
+  const requestGenerationRef = useRef<symbol | null>(null);
+  const latestScopeRef = useRef<SensitiveTermsRequestScope>({ category: "", query: "" });
+  useLayoutEffect(() => {
+    latestScopeRef.current = { category: selectedCategory, query: searchQuery.trim() };
+  }, [selectedCategory, searchQuery]);
+
+  const loadData = useCallback(async (scope = latestScopeRef.current) => {
+    const requestGeneration = Symbol();
+    requestGenerationRef.current = requestGeneration;
     let nextLoadState: LoadState = "ready";
     let nextLoadError: string | null = null;
     try {
@@ -141,12 +148,14 @@ export default function SensitiveTermsBrowser() {
         setLoadErrorMessage(nextLoadError);
       }
     }
-  };
+  }, []);
 
-   
-  useEffect(() => {
+  useLayoutEffect(() => {
     void loadData();
-  }, [selectedCategory]);
+    return () => {
+      requestGenerationRef.current = null;
+    };
+  }, [selectedCategory, loadData]);
 
   const handleSaveTerm = async () => {
     if (!form.term.trim() || !form.category.trim()) {
@@ -167,6 +176,7 @@ export default function SensitiveTermsBrowser() {
             category: form.category,
             description: form.description || null,
           });
+      if (!mounted.current) return;
 
       if (!result.ok) {
         setToast({
@@ -181,7 +191,7 @@ export default function SensitiveTermsBrowser() {
       setShowAddForm(false);
       await loadData();
     } finally {
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   };
 
@@ -199,6 +209,7 @@ export default function SensitiveTermsBrowser() {
 
   const handleToggle = async (id: string, enabled: boolean) => {
     const result = await updateRuntimeSensitiveTerm(id, { enabled });
+    if (!mounted.current) return;
     if (!result.ok) {
       setToast({ message: describeRuntimeFailure(result, "更新失败"), type: "error" });
       return;
@@ -208,6 +219,7 @@ export default function SensitiveTermsBrowser() {
 
   const handleDelete = async (id: string) => {
     const result = await deleteRuntimeSensitiveTerm(id);
+    if (!mounted.current) return;
     if (!result.ok) {
       setToast({ message: describeRuntimeFailure(result, "删除失败"), type: "error" });
       return;
@@ -223,7 +235,8 @@ export default function SensitiveTermsBrowser() {
       await loadData(scope);
       return;
     }
-    const requestGeneration = ++requestGenerationRef.current;
+    const requestGeneration = Symbol();
+    requestGenerationRef.current = requestGeneration;
     setLoadState("loading");
     setLoadErrorMessage(null);
     try {
@@ -249,13 +262,14 @@ export default function SensitiveTermsBrowser() {
     setExporting(true);
     try {
       const result = await downloadRuntimeSensitiveTermsCsv();
+      if (!mounted.current) return;
       if (!result.ok) {
         setToast({ message: describeRuntimeFailure(result, "导出失败"), type: "error" });
         return;
       }
       setToast({ message: "敏感词库已导出。", type: "success" });
     } finally {
-      setExporting(false);
+      if (mounted.current) setExporting(false);
     }
   };
 
@@ -271,6 +285,7 @@ export default function SensitiveTermsBrowser() {
     setImporting(true);
     try {
       const result = await importRuntimeSensitiveTermsCsv(file);
+      if (!mounted.current) return;
       if (!result.ok) {
         setToast({
           message: describeRuntimeFailure(result, "导入失败"),
@@ -281,7 +296,7 @@ export default function SensitiveTermsBrowser() {
       setToast({ message: `已导入 ${result.data.imported_count} 条敏感词。`, type: "success" });
       await loadData();
     } finally {
-      setImporting(false);
+      if (mounted.current) setImporting(false);
     }
   };
 
@@ -307,10 +322,6 @@ export default function SensitiveTermsBrowser() {
   const selectItemClass =
     "cursor-pointer rounded-lg py-2 pl-8 pr-3 text-sm text-gray-700 focus:bg-blue-50 focus:text-blue-700 data-[state=checked]:bg-blue-50 data-[state=checked]:font-medium data-[state=checked]:text-blue-700";
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [selectedCategory, searchQuery, pageSize]);
-
   if (loadState === "error") {
     return (
       <div className="flex flex-col h-full">
@@ -320,7 +331,7 @@ export default function SensitiveTermsBrowser() {
             <Message type="error" title="暂时无法读取敏感词库">
               <div className="flex items-center justify-between gap-4">
                 <span>{loadErrorMessage}</span>
-                <Button size="sm" onClick={() => void loadData()}>
+                <Button size="sm" onClick={() => { setLoadState("loading"); setLoadErrorMessage(null); void loadData(); }}>
                   <RefreshCw className="mr-1 h-4 w-4" />
                   重新加载
                 </Button>
@@ -487,7 +498,10 @@ export default function SensitiveTermsBrowser() {
                       <Input
                         placeholder="搜索敏感词..."
                         value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
+                        onChange={(e) => {
+                          setSearchQuery(e.target.value);
+                          setCurrentPage(1);
+                        }}
                         onKeyDown={(e) => e.key === "Enter" && void handleSearch()}
                         className="h-9 bg-white"
                       />
@@ -498,7 +512,10 @@ export default function SensitiveTermsBrowser() {
 
                     <Select
                       value={selectedCategory || "__all__"}
-                      onValueChange={(value) => setSelectedCategory(value === "__all__" ? "" : value)}
+                      onValueChange={(value) => {
+                        setSelectedCategory(value === "__all__" ? "" : value);
+                        setCurrentPage(1);
+                      }}
                     >
                       <SelectTrigger className={`${selectTriggerClass} w-[144px]`}>
                         <SelectValue />
@@ -529,7 +546,10 @@ export default function SensitiveTermsBrowser() {
                       </SelectContent>
                     </Select>
 
-                    <Select value={pageSize.toString()} onValueChange={(value) => setPageSize(Number(value))}>
+                    <Select value={pageSize.toString()} onValueChange={(value) => {
+                      setPageSize(Number(value));
+                      setCurrentPage(1);
+                    }}>
                       <SelectTrigger className={`${selectTriggerClass} w-[132px]`}>
                         <SelectValue />
                       </SelectTrigger>

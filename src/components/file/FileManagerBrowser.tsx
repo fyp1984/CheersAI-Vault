@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Copy,
@@ -171,68 +171,70 @@ export function FileManagerBrowser() {
   const [excelMembers, setExcelMembers] = useState<
     Record<string, RuntimeExcelPersistedFile[] | "loading" | "error">
   >({});
-  const excelMembersFetchedRef = useRef<Set<string>>(new Set());
+  // 成员按产物缓存，详情轮询更新时继续等待同一个请求。
+  const excelRequests = useRef(new Set<string>());
+  useEffect(() => {
+    return () => { excelRequests.current = new Set(); };
+  }, []);
 
   useEffect(() => {
     if (!detail) return;
-    let cancelled = false;
+    const requests = excelRequests.current;
     for (const file of detail.files) {
       if (file.artifact_kind !== "excel_bundle_manifest" || !file.artifact_id) continue;
       const artifactId = file.artifact_id;
-      if (excelMembersFetchedRef.current.has(artifactId)) continue;
-      excelMembersFetchedRef.current.add(artifactId);
+      if (requests.has(artifactId)) continue;
+      requests.add(artifactId);
       setExcelMembers((current) => ({ ...current, [artifactId]: "loading" }));
       void fetchRuntimeExcelArtifactMembers(artifactId).then((result) => {
-        if (cancelled) return;
+        if (requests !== excelRequests.current) return;
         setExcelMembers((current) => ({
           ...current,
           [artifactId]: result.ok ? result.data.persisted_files : "error",
         }));
       });
     }
-    return () => {
-      cancelled = true;
-    };
   }, [detail]);
 
-  const loadBatches = useCallback(async () => {
+  const [listRevision, setListRevision] = useState(0);
+  const loadBatches = () => {
     setListState({ kind: "loading" });
-    const result = await fetchRuntimeBatches();
-    if (!result.ok) {
-      setListState({
-        kind: "error",
-        message:
-          result.reason === "http"
-            ? result.message ?? "批次列表加载失败，请稍后再试。"
-            : "当前连不上本地服务，请确认服务已启动后再试。",
-      });
-      return;
-    }
-    setListState({ kind: "ready", batches: result.data.batches });
-  }, []);
+    setListRevision(previous => previous + 1);
+  };
 
   useEffect(() => {
-    void loadBatches();
-  }, [loadBatches]);
+    let cancelled = false;
+    void fetchRuntimeBatches().then(result => {
+      if (cancelled) return;
+      if (!result.ok) {
+        setListState({
+          kind: "error",
+          message:
+            result.reason === "http"
+              ? result.message ?? "批次列表加载失败，请稍后再试。"
+              : "当前连不上本地服务，请确认服务已启动后再试。",
+        });
+        return;
+      }
+      setListState({ kind: "ready", batches: result.data.batches });
+    });
+    return () => { cancelled = true; };
+  }, [listRevision]);
 
   // 批次详情轮询：只在存在 batchId 时进行；不重叠请求；到达终态、切换批次或
   // 卸载时停止。网络临时失败显示"重连中"并继续自动重试（大概率会恢复）；
   // HTTP 错误（如批次不存在）与响应无法解析视为该批次的终态，停止自动轮询，
   // 只提供显式"重试"入口，避免对一个确定失败的资源无限重试。
-  useEffect(() => {
-    if (!batchId) {
-      setDetail(null);
-      setDetailError(null);
-      setConnection("ok");
-      return;
-    }
-
-    // 切换批次或手动重试时立即清空上一个批次的详情，避免在新批次加载中/
-    // 出错期间仍显示另一个批次的过期数据。
+  const [detailSource, setDetailSource] = useState({ batchId, detailRetryToken });
+  if (detailSource.batchId !== batchId || detailSource.detailRetryToken !== detailRetryToken) {
+    setDetailSource({ batchId, detailRetryToken });
     setDetail(null);
     setDetailError(null);
     setConnection("ok");
+  }
 
+  useEffect(() => {
+    if (!batchId) return;
     let cancelled = false;
     let timer: number | undefined;
 

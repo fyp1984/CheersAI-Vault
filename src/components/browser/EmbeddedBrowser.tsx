@@ -27,29 +27,36 @@ export default function EmbeddedBrowser({
 }: EmbeddedBrowserProps) {
   const [currentUrl, setCurrentUrl] = useState(initialUrl);
   const [inputUrl, setInputUrl] = useState(initialUrl);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pageContent, setPageContent] = useState<string>("");
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const [history, setHistory] = useState<string[]>([initialUrl]);
   const [historyIndex, setHistoryIndex] = useState(0);
-  const [loadStatus, setLoadStatus] = useState<string>("");
+  const [loadStatus, setLoadStatus] = useState<string>("正在连接服务器...");
   const [showDebugInfo, setShowDebugInfo] = useState(false);
   const [debugInfo, setDebugInfo] = useState<string>("");
   const [showRawContent, setShowRawContent] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
-  const loadPage = async (url: string) => {
+  const request = useRef({ id: 0 });
+  const loadPage = (url: string) => {
     setIsLoading(true);
     setError(null);
     setLoadStatus("正在连接服务器...");
+    void fetchPage(url);
+  };
+
+  const fetchPage = async (url: string) => {
+    const id = ++request.current.id;
     
     try {
       console.log("Loading page:", url);
       
       // 使用代理获取页面内容
       const response = await tauriCommands.fetchWebpage(url);
+      if (id !== request.current.id) return;
       setLoadStatus("正在处理页面内容...");
       
       if (response.status === 200) {
@@ -88,12 +95,13 @@ export default function EmbeddedBrowser({
         setLoadStatus(`加载失败: ${response.status}`);
       }
     } catch (err) {
+      if (id !== request.current.id) return;
       console.error("Failed to load page:", err);
       const errorMsg = `加载失败: ${err}`;
       setError(errorMsg);
       setLoadStatus(errorMsg);
     } finally {
-      setIsLoading(false);
+      if (id === request.current.id) setIsLoading(false);
     }
   };
 
@@ -452,11 +460,13 @@ export default function EmbeddedBrowser({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, []);
+  });
 
   // 初始加载
   useEffect(() => {
-    loadPage(initialUrl);
+    void fetchPage(initialUrl);
+    const requests = request.current;
+    return () => { requests.id++; };
   }, []);
 
   return (

@@ -65,39 +65,38 @@ export function FileManagerDesktop() {
   // 使用 ref 来存储最新的 deleteCloud 值
   const deleteCloudRef = useRef(false);
 
-  useEffect(() => {
-    if (outputDir) {
-      loadFiles();
-    } else {
-      setFiles([]);
-      setUploadCandidates({});
-    }
-    checkGiteaStatus();
-  }, [outputDir]);
+  const [directory, setDirectory] = useState(outputDir);
+  const [refresh, setRefresh] = useState(0);
+  if (directory !== outputDir) {
+    setDirectory(outputDir);
+    setFiles([]);
+    setUploadCandidates({});
+    setSelectedFiles(new Set());
+    setLoading(Boolean(outputDir));
+  }
 
-  const loadUploadCandidates = async (paths: string[]) => {
-    if (paths.length === 0) {
-      setUploadCandidates({});
-      return;
-    }
-    try {
-      setUploadCandidates(await tauriCommands.confirmFilebayUploadCandidates(paths));
-    } catch {
-      setUploadCandidates({});
-    }
+  const loadFiles = () => {
+    setLoading(true);
+    setRefresh(previous => previous + 1);
   };
 
-  const loadFiles = async () => {
-    if (!outputDir) {
-      setFiles([]);
-      setUploadCandidates({});
-      setLoading(false);
-      return;
-    }
+  useEffect(() => {
+    if (!outputDir) return;
+    let cancelled = false;
 
-    try {
-      setLoading(true);
-      const result = await invoke<SandboxFile[]>('list_files_in_directory', { directory: outputDir });
+    const readDirectory = async () => {
+      let result: SandboxFile[];
+      try {
+        result = await invoke<SandboxFile[]>('list_files_in_directory', { directory: outputDir });
+      } catch {
+        if (cancelled) return;
+        console.error('❌ 读取文件失败');
+        setFiles([]);
+        setUploadCandidates({});
+        setLoading(false);
+        return;
+      }
+      if (cancelled) return;
 
       // 过滤掉旧版 .cmap 对照文件（保留 Excel 专属 .ecmap 和 .encrypted_src）
       const filteredFiles = result.filter((file) => !file.name.endsWith('.cmap'));
@@ -110,27 +109,36 @@ export function FileManagerDesktop() {
       });
 
       setFiles(filteredFiles);
-      void loadUploadCandidates(filteredFiles.map(file => file.path));
-    } catch (error) {
-      console.error('❌ 读取文件失败');
-      setFiles([]);
-      setUploadCandidates({});
-    } finally {
       setLoading(false);
-    }
-  };
+      setUploadCandidates({});
+      if (!filteredFiles.length) return;
+      try {
+        const candidates = await tauriCommands.confirmFilebayUploadCandidates(
+          filteredFiles.map(file => file.path)
+        );
+        if (!cancelled) setUploadCandidates(candidates);
+      } catch {
+        // 未确认的文件保持禁用上传。
+      }
+    };
 
-  const checkGiteaStatus = async () => {
-    try {
-      const status = await getGiteaStatus();
+    void readDirectory();
+    return () => { cancelled = true; };
+  }, [outputDir, refresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getGiteaStatus().then(status => {
+      if (cancelled) return;
       setGiteaEnabled(status.enabled && status.configured && status.repo_exists === true);
       setGiteaEndpoint(status.config.url);
       setGiteaOwner(status.config.owner);
       setGiteaRepo(status.config.repo);
-    } catch (error) {
-      console.error('Failed to check Gitea status:', error);
-    }
-  };
+    }).catch(error => {
+      if (!cancelled) console.error('Failed to check Gitea status:', error);
+    });
+    return () => { cancelled = true; };
+  }, [outputDir]);
 
   const handleSearch = () => {
     if (!searchQuery.trim()) {
@@ -165,7 +173,7 @@ export function FileManagerDesktop() {
             const remotePath = `masked/${fileNameToUse}`;
             await deleteFromGitea(remotePath, `删除文件: ${fileNameToUse}`);
             setToast({ message: '本地和云端文件已删除', type: 'success' });
-          } catch (cloudError) {
+          } catch {
             console.error('Cloud delete failed');
             setToast({ message: '本地文件已删除，但云端删除失败', type: 'error' });
           }
@@ -174,7 +182,7 @@ export function FileManagerDesktop() {
         }
 
         loadFiles();
-      } catch (error) {
+      } catch {
         console.error('Delete failed');
         setToast({ message: '删除失败，请重试', type: 'error' });
       }
@@ -224,7 +232,7 @@ export function FileManagerDesktop() {
               const remotePath = `masked/${fileName}`;
               await deleteFromGitea(remotePath, `批量删除: ${fileName}`);
               cloudSuccessCount++;
-            } catch (cloudError) {
+            } catch {
               console.error('Cloud delete failed');
               cloudFailCount++;
             }
@@ -244,7 +252,7 @@ export function FileManagerDesktop() {
 
         setSelectedFiles(new Set());
         loadFiles();
-      } catch (error) {
+      } catch {
         console.error('Batch delete failed');
         setToast({ message: '批量删除失败，请重试', type: 'error' });
       }
@@ -269,7 +277,7 @@ export function FileManagerDesktop() {
       const result = await uploadToGitea(historyId, `masked/${file.name}`, 'CheersAI Vault deidentified artifact upload');
       if (!result.success) throw new Error(result.message);
       setToast({ message: `${file.name} 已上传`, type: 'success' });
-    } catch (error) {
+    } catch {
       console.error('Upload failed');
       setToast({ message: `${file.name} 上传失败，请重试`, type: 'error' });
     } finally {
@@ -328,7 +336,7 @@ export function FileManagerDesktop() {
           const result = await invoke<string>('delete_sandbox_files', { filePaths });
           loadFiles();
           setToast({ message: result, type: 'success' });
-        } catch (error) {
+        } catch {
           console.error('Clear failed');
           setToast({ message: '清空失败，请重试', type: 'error' });
         }
@@ -371,7 +379,7 @@ export function FileManagerDesktop() {
             const successCount = result.items.filter(item => item.success).length;
             setToast({ message: `FileBay 上传完成：${successCount}/${pairs.length} 成功`, type: result.success ? 'success' : 'error' });
           })
-          .catch(error => {
+          .catch(() => {
             console.error('Sync to FileBay failed');
             setToast({ message: 'FileBay 上传失败，请重试', type: 'error' });
           })

@@ -38,23 +38,24 @@ export function FindReplaceDialog({
   open,
   onOpenChange,
   onReplace,
-  detectedEntities = [],
+  detectedEntities,
   onRemoveEntity,
 }: FindReplaceDialogProps) {
   const [entries, setEntries] = useState<ReplaceEntry[]>([
     { id: uid(), find: '', replace: '' },
   ]);
   const [feedback, setFeedback] = useState<{ total: number; notFound: string[] } | null>(null);
-  const [localEntities, setLocalEntities] = useState(detectedEntities);
+  const [localEntities, setLocalEntities] = useState(detectedEntities ?? []);
   
   // 用于滚动到最新添加的条目
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const lastEntryRef = useRef<HTMLDivElement>(null);
 
-  // 当 detectedEntities 变化时更新本地状态
-  useEffect(() => {
-    setLocalEntities(detectedEntities);
-  }, [detectedEntities]);
+  const [sourceEntities, setSourceEntities] = useState(detectedEntities);
+  if (sourceEntities !== detectedEntities) {
+    setSourceEntities(detectedEntities);
+    setLocalEntities(detectedEntities ?? []);
+  }
 
   // 当条目数量变化时，滚动到最新添加的条目
   useEffect(() => {

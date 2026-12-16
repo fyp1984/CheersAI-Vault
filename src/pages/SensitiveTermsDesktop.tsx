@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useRef, useCallback, useLayoutEffect, useMemo } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -50,25 +50,44 @@ export default function SensitiveTermsDesktop() {
   const [pageSize, setPageSize] = useState(5);
   const [sortBy, setSortBy] = useState<'time' | 'alpha'>('time'); // time: 时间新旧, alpha: 首字母
 
-  useEffect(() => {
-    loadData();
-  }, [selectedCategory]);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const loadData = async () => {
+  const requestGenerationRef = useRef<symbol | null>(null);
+  const categoryRef = useRef(selectedCategory);
+
+  const loadData = useCallback(async () => {
+    const generation = Symbol();
+    requestGenerationRef.current = generation;
     try {
       const [termsData, categoriesData, statsData] = await Promise.all([
-        tauriCommands.getSensitiveTerms(selectedCategory || undefined, false),
+        tauriCommands.getSensitiveTerms(categoryRef.current || undefined, false),
         tauriCommands.getSensitiveTermCategories(),
         tauriCommands.getSensitiveTermsStats(),
       ]);
+      if (generation !== requestGenerationRef.current) return;
       setTerms(termsData);
       setCategories(categoriesData);
       setStats(statsData);
     } catch (error) {
+      if (generation !== requestGenerationRef.current) return;
       console.error("Failed to load data:", error);
       setToast({ message: "敏感词库加载失败，请稍后再试。", type: "error" });
     }
-  };
+  }, []);
+
+  useLayoutEffect(() => {
+    categoryRef.current = selectedCategory;
+    void loadData();
+    return () => {
+      requestGenerationRef.current = null;
+    };
+  }, [selectedCategory, loadData]);
 
   const handleSaveTerm = async () => {
     if (!form.term.trim() || !form.category.trim()) {
@@ -85,9 +104,11 @@ export default function SensitiveTermsDesktop() {
           category: form.category,
           description: form.description,
         });
+        if (!mounted.current) return;
         setToast({ message: "敏感词已更新。", type: "success" });
       } else {
         await tauriCommands.addSensitiveTerm(form);
+        if (!mounted.current) return;
         setToast({ message: "敏感词已添加。", type: "success" });
       }
       setForm({ term: "", category: "", description: "" });
@@ -95,11 +116,12 @@ export default function SensitiveTermsDesktop() {
       setShowAddForm(false);
       await loadData();
     } catch (error) {
+      if (!mounted.current) return;
       console.error("Failed to save term:", error);
       const message = error instanceof Error ? error.message : String(error);
       setToast({ message: message || (editingTerm ? "修改失败" : "添加失败"), type: "error" });
     } finally {
-      setLoading(false);
+      if (mounted.current) setLoading(false);
     }
   };
 
@@ -122,8 +144,10 @@ export default function SensitiveTermsDesktop() {
   const handleToggle = async (id: string, enabled: boolean) => {
     try {
       await tauriCommands.updateSensitiveTerm({ id, enabled });
+      if (!mounted.current) return;
       await loadData();
     } catch (error) {
+      if (!mounted.current) return;
       console.error("Failed to toggle term:", error);
       setToast({ message: "状态更新没有成功，请稍后再试。", type: "error" });
     }
@@ -132,9 +156,11 @@ export default function SensitiveTermsDesktop() {
   const handleDelete = async (id: string) => {
     try {
       await tauriCommands.deleteSensitiveTerm(id);
+      if (!mounted.current) return;
       setToast({ message: "敏感词已删除。", type: "success" });
       await loadData();
     } catch (error) {
+      if (!mounted.current) return;
       console.error("Failed to delete term:", error);
       setToast({ message: "删除没有成功，请稍后再试。", type: "error" });
     }
@@ -146,10 +172,14 @@ export default function SensitiveTermsDesktop() {
       return;
     }
 
+    const generation = Symbol();
+    requestGenerationRef.current = generation;
     try {
       const results = await tauriCommands.searchSensitiveTerms(searchQuery);
+      if (generation !== requestGenerationRef.current) return;
       setTerms(results);
     } catch (error) {
+      if (generation !== requestGenerationRef.current) return;
       console.error("Failed to search:", error);
       setToast({ message: "搜索没有成功，请稍后再试。", type: "error" });
     }
@@ -161,12 +191,15 @@ export default function SensitiveTermsDesktop() {
         defaultPath: "sensitive_terms.csv",
         filters: [{ name: "CSV", extensions: ["csv"] }],
       });
+      if (!mounted.current) return;
 
       if (filePath) {
         await tauriCommands.exportSensitiveTermsCsv(filePath);
+        if (!mounted.current) return;
         setToast({ message: "敏感词库已导出。", type: "success" });
       }
     } catch (error) {
+      if (!mounted.current) return;
       console.error("Failed to export:", error);
       setToast({ message: "导出没有成功，请稍后再试。", type: "error" });
     }
@@ -178,13 +211,16 @@ export default function SensitiveTermsDesktop() {
         multiple: false,
         filters: [{ name: "CSV", extensions: ["csv"] }],
       });
+      if (!mounted.current) return;
 
       if (selected) {
         const count = await tauriCommands.importSensitiveTermsCsv(selected as string);
+        if (!mounted.current) return;
         setToast({ message: `已导入 ${count} 条敏感词。`, type: "success" });
         await loadData();
       }
     } catch (error) {
+      if (!mounted.current) return;
       console.error("Failed to import:", error);
       const message = error instanceof Error ? error.message : String(error);
       setToast({ message: message || "导入没有成功，请稍后再试。", type: "error" });
@@ -227,11 +263,6 @@ export default function SensitiveTermsDesktop() {
     "rounded-xl border-gray-200 bg-white p-1.5 shadow-xl shadow-slate-900/10";
   const selectItemClass =
     "cursor-pointer rounded-lg py-2 pl-8 pr-3 text-sm text-gray-700 focus:bg-blue-50 focus:text-blue-700 data-[state=checked]:bg-blue-50 data-[state=checked]:font-medium data-[state=checked]:text-blue-700";
-
-  // 当筛选条件变化时，重置到第一页
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [selectedCategory, searchQuery, pageSize]);
 
   return (
     <div className="flex flex-col h-full">
@@ -379,7 +410,10 @@ export default function SensitiveTermsDesktop() {
                   <Input
                     placeholder="搜索敏感词..."
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setCurrentPage(1);
+                    }}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
                     className="h-9 bg-white"
                   />
@@ -388,7 +422,10 @@ export default function SensitiveTermsDesktop() {
                   </Button>
                 </div>
 
-                <Select value={selectedCategory || "__all__"} onValueChange={(value) => setSelectedCategory(value === "__all__" ? "" : value)}>
+                <Select value={selectedCategory || "__all__"} onValueChange={(value) => {
+                  setSelectedCategory(value === "__all__" ? "" : value);
+                  setCurrentPage(1);
+                }}>
                   <SelectTrigger className={`${selectTriggerClass} w-[144px]`}>
                     <SelectValue />
                   </SelectTrigger>
@@ -410,7 +447,10 @@ export default function SensitiveTermsDesktop() {
                   </SelectContent>
                 </Select>
 
-                <Select value={pageSize.toString()} onValueChange={(value) => setPageSize(Number(value))}>
+                <Select value={pageSize.toString()} onValueChange={(value) => {
+                  setPageSize(Number(value));
+                  setCurrentPage(1);
+                }}>
                   <SelectTrigger className={`${selectTriggerClass} w-[132px]`}>
                     <SelectValue />
                   </SelectTrigger>

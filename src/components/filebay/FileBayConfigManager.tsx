@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useRef, useCallback, useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { 
@@ -28,15 +28,18 @@ const safeError = (error: unknown, fallback: string) =>
 
 export function FileBayConfigManager() {
   const [configStatus, setConfigStatus] = useState<FileBayConfigStatus | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
   // 加载配置状态
-  const loadConfigStatus = async () => {
-    setLoading(true);
-    try {
-      const status = await tauriCommands.readFilebayConfig();
+  const mounted = useRef(false);
+  const latestRequest = useRef(0);
+
+  const readStatus = useCallback(() => {
+    const request = ++latestRequest.current;
+    return tauriCommands.readFilebayConfig().then((status) => {
+      if (!mounted.current || request !== latestRequest.current) return;
       setConfigStatus(status);
       
       // 如果检测到配置文件，显示提示
@@ -46,12 +49,27 @@ export function FileBayConfigManager() {
           text: `已自动检测到配置文件 (下载于 ${status.config.downloadedAt})` 
         });
       }
-    } catch (error) {
+    }).catch((error) => {
+      if (!mounted.current || request !== latestRequest.current) return;
       console.error("Failed to load FileBay config");
       setMessage({ type: 'error', text: safeError(error, '加载配置失败，请重试') });
-    } finally {
-      setLoading(false);
-    }
+    }).finally(() => {
+      if (mounted.current && request === latestRequest.current) setLoading(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    void readStatus();
+    return () => {
+      mounted.current = false;
+    };
+  }, [readStatus]);
+
+  const loadConfigStatus = () => {
+    if (!mounted.current) return;
+    setLoading(true);
+    return readStatus();
   };
 
   // 导入配置文件
@@ -66,6 +84,7 @@ export function FileBayConfigManager() {
           }
         ]
       });
+      if (!mounted.current) return;
 
       if (selected) {
         const filePath = selected as string;
@@ -73,19 +92,23 @@ export function FileBayConfigManager() {
         // 先验证文件
         try {
           await tauriCommands.validateFilebayConfigFile(filePath);
+          if (!mounted.current) return;
         } catch (error) {
+          if (!mounted.current) return;
           setMessage({ type: 'error', text: safeError(error, '配置文件验证失败，请重试') });
           return;
         }
 
         // 导入文件
         const result = await tauriCommands.importFilebayConfig(filePath);
+        if (!mounted.current) return;
         setMessage({ type: 'success', text: result });
         
         // 重新加载状态
         await loadConfigStatus();
       }
     } catch (error) {
+      if (!mounted.current) return;
       console.error("Failed to import config");
       setMessage({ type: 'error', text: safeError(error, '导入失败，请重试') });
     }
@@ -95,12 +118,14 @@ export function FileBayConfigManager() {
   const deleteConfig = async () => {
     try {
       const result = await tauriCommands.deleteFilebayConfig();
+      if (!mounted.current) return;
       setMessage({ type: 'success', text: result });
       setShowDeleteDialog(false);
       
       // 重新加载状态
       await loadConfigStatus();
     } catch (error) {
+      if (!mounted.current) return;
       console.error("Failed to delete config");
       setMessage({ type: 'error', text: safeError(error, '删除失败，请重试') });
     }
@@ -110,20 +135,19 @@ export function FileBayConfigManager() {
   const openDownloadPage = async () => {
     try {
       const { open: openExternal } = await import("@tauri-apps/plugin-shell");
+      if (!mounted.current) return;
       await openExternal(CLOUD_APP_URL);
+      if (!mounted.current) return;
       setMessage({
         type: 'info',
         text: '已打开 Desktop 在线工作区，请在云端页面中下载或刷新 FileBay 配置文件。',
       });
-    } catch (error) {
+    } catch {
+      if (!mounted.current) return;
       console.error("Failed to open cloud page");
       setMessage({ type: 'error', text: '打开在线工作区失败，请重试' });
     }
   };
-
-  useEffect(() => {
-    loadConfigStatus();
-  }, []);
 
   return (
     <Card>
@@ -247,7 +271,7 @@ export function FileBayConfigManager() {
             <li>切换到 Desktop 在线工作区</li>
             <li>在 Web 页面中登录并配置 FileBay</li>
             <li>点击下载配置按钮，文件会自动保存到 downloads 文件夹</li>
-            <li>返回此页面，点击"刷新状态"即可自动检测配置</li>
+            <li>返回此页面，点击&quot;刷新状态&quot;即可自动检测配置</li>
             <li>配置检测成功后即可在脱敏功能中使用</li>
           </ol>
         </div>

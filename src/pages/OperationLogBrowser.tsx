@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -100,7 +100,7 @@ export default function OperationLogBrowser() {
   const [currentPage, setCurrentPage] = useState(1);
   const [stats, setStats] = useState<RuntimeOperationLogStatistics | null>(null);
   const [storageStatus, setStorageStatus] = useState<RuntimeOperationLogStorageStatus | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -112,14 +112,23 @@ export default function OperationLogBrowser() {
   const [batchIdInput, setBatchIdInput] = useState("");
   const [appliedStatus, setAppliedStatus] = useState("");
   const [appliedBatchId, setAppliedBatchId] = useState("");
-  const requestGenerationRef = useRef(0);
-  const latestScopeRef = useRef<OperationLogRequestScope>({ level: "all", status: "", batchId: "" });
-  latestScopeRef.current = { level: levelFilter, status: appliedStatus, batchId: appliedBatchId };
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const loadData = async (page: number, scope = latestScopeRef.current) => {
-    const requestGeneration = ++requestGenerationRef.current;
-    setLoading(true);
-    setConnectionError(null);
+  const requestGenerationRef = useRef<symbol | null>(null);
+  const latestScopeRef = useRef<OperationLogRequestScope>({ level: "all", status: "", batchId: "" });
+  useLayoutEffect(() => {
+    latestScopeRef.current = { level: levelFilter, status: appliedStatus, batchId: appliedBatchId };
+  }, [levelFilter, appliedStatus, appliedBatchId]);
+
+  const loadData = useCallback(async (page: number, scope = latestScopeRef.current) => {
+    const requestGeneration = Symbol();
+    requestGenerationRef.current = requestGeneration;
     try {
       const [listResult, statsResult, storageResult] = await Promise.all([
         fetchRuntimeOperationLogs({
@@ -161,23 +170,33 @@ export default function OperationLogBrowser() {
         setLoading(false);
       }
     }
+  }, []);
+
+  useLayoutEffect(() => {
+    void loadData(1);
+    return () => {
+      requestGenerationRef.current = null;
+    };
+  }, [levelFilter, appliedStatus, appliedBatchId, loadData]);
+
+  const beginLoading = () => {
+    setLoading(true);
+    setConnectionError(null);
   };
 
-   
-  useEffect(() => {
-    void loadData(1);
-  }, [levelFilter, appliedStatus, appliedBatchId]);
-
   const handleRefresh = () => {
+    beginLoading();
     void loadData(currentPage);
   };
 
   const handlePageChange = (page: number) => {
     if (page < 1 || (totalPages > 0 && page > totalPages)) return;
+    beginLoading();
     void loadData(page);
   };
 
   const handleSearch = () => {
+    if (statusInput.trim() !== appliedStatus || batchIdInput.trim() !== appliedBatchId) beginLoading();
     setAppliedStatus(statusInput.trim());
     setAppliedBatchId(batchIdInput.trim());
   };
@@ -186,6 +205,7 @@ export default function OperationLogBrowser() {
     setClearing(true);
     try {
       const result = await clearRuntimeOperationLogs();
+      if (!mounted.current) return;
       if (!result.ok) {
         setClearMessage(describeRuntimeFailure(result));
         return;
@@ -193,10 +213,11 @@ export default function OperationLogBrowser() {
       setClearMessage(
         `操作日志已清空，共删除 ${result.data.deleted_job_events + result.data.deleted_restore_events} 条记录。`
       );
+      beginLoading();
       await loadData(1);
     } finally {
-      setClearing(false);
-      setConfirmClearOpen(false);
+      if (mounted.current) setClearing(false);
+      if (mounted.current) setConfirmClearOpen(false);
     }
   };
 
@@ -210,7 +231,10 @@ export default function OperationLogBrowser() {
         description="查看所有脱敏操作记录和统计信息"
         actions={
           <div className="flex gap-2">
-            <Select value={levelFilter} onValueChange={setLevelFilter}>
+            <Select value={levelFilter} onValueChange={(value) => {
+              if (value !== levelFilter) beginLoading();
+              setLevelFilter(value);
+            }}>
               <SelectTrigger className="w-32">
                 <SelectValue />
               </SelectTrigger>
@@ -411,7 +435,7 @@ export default function OperationLogBrowser() {
                                 {entry.display_name && entry.masked_entity_count !== null && "　"}
                                 {entry.masked_entity_count !== null && `脱敏 ${entry.masked_entity_count} 处`}
                                 {entry.restored_entity_count !== null && `恢复 ${entry.restored_entity_count} 处`}
-                                {entry.error_code && `　错误码: ${entry.error_code}`}
+                                {entry.error_code && `\u3000错误码: ${entry.error_code}`}
                               </p>
                               {entry.batch_id && (
                                 <p className="text-xs text-gray-400 mt-0.5 font-mono truncate" title={entry.batch_id}>

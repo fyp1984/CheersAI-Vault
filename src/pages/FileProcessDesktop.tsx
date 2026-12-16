@@ -56,24 +56,26 @@ export default function FileProcessDesktop() {
 
   // 检查 AI 检测是否可用
   useEffect(() => {
+    let cancelled = false;
     const checkAiAvailability = async () => {
       try {
         console.log("Checking AI detection availability...");
         const available = await tauriCommands.checkAiDetectionAvailable();
         console.log("AI detection available:", available);
-        setAiDetectionAvailable(available);
+        if (!cancelled) setAiDetectionAvailable(available);
 
         // AI 检测默认关闭（用户可手动开启）
         console.log("AI detection available but disabled by default (user can enable manually)");
       } catch (error) {
         console.error("Failed to check AI availability:", error);
-        setAiDetectionAvailable(false);
+        if (!cancelled) setAiDetectionAvailable(false);
       } finally {
-        setIsCheckingAi(false);
+        if (!cancelled) setIsCheckingAi(false);
       }
     };
 
     checkAiAvailability();
+    return () => { cancelled = true; };
   }, []);
 
   // 检测是否是 OCR 相关错误
@@ -87,16 +89,23 @@ export default function FileProcessDesktop() {
            errorStr.includes('图片型 pdf');
   };
 
+  const [statusJobId, setStatusJobId] = useState(activeJobId);
+  if (statusJobId !== activeJobId) {
+    setStatusJobId(activeJobId);
+    setBatchStatus(null);
+  }
+
   // 轮询批处理状态
   useEffect(() => {
-    if (!activeJobId) {
-      setBatchStatus(null);
-      return;
-    }
-
+    if (!activeJobId) return;
+    let cancelled = false;
+    let pending = false;
     const interval = setInterval(async () => {
+      if (pending) return;
+      pending = true;
       try {
         const status = await tauriCommands.getBatchStatus(activeJobId);
+        if (cancelled) return;
         setBatchStatus(status);
 
         // 更新文件状态
@@ -128,34 +137,37 @@ export default function FileProcessDesktop() {
             await addLog("warning", "批处理完成（部分失败）", `成功: ${completedCount}, 失败: ${failedCount}`, undefined, "batch_partial");
           }
 
-          setTimeout(() => setBatchStatus(null), 3000);
         } else if (status.status === "Failed") {
           setActiveJob(null);
           setIsProcessing(false); // 失败时重置状态
           await addLog("error", "批处理失败", status.error || "未知错误", undefined, "batch_failed");
-          setTimeout(() => setBatchStatus(null), 3000);
         } else if (status.status === "Cancelled") {
           setActiveJob(null);
           setIsProcessing(false); // 取消时重置状态
           setMessage({ type: 'info', text: '脱敏已取消' });
           await addLog("info", "批处理已取消", undefined, undefined, "batch_cancelled");
-          setTimeout(() => setBatchStatus(null), 3000);
         }
       } catch (error) {
+        if (cancelled) return;
         console.error("Failed to get batch status:", error);
         setActiveJob(null);
         setIsProcessing(false); // 错误时重置状态
         setBatchStatus(null);
+      } finally {
+        pending = false;
       }
     }, 1000);
 
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [activeJobId, files, updateFile, setActiveJob, outputDir, addLog]);
 
   const handleDrop = async (paths: string[]) => {
     const queued = await Promise.all(
       paths.map(async (p) => {
-        let size = 0;
+        let size: number;
         let totalPages: number | undefined = undefined;
 
         try {
@@ -686,8 +698,8 @@ export default function FileProcessDesktop() {
             <li>1. 拖放或点击选择需要脱敏的文件（支持 CSV、Excel、JSON、TXT、Word、PPT、PDF、Markdown）</li>
             <li>2. 在右侧选择需要启用的脱敏规则（如身份证号、手机号、邮箱等）</li>
             <li>3. 输入映射加密口令（可选，用于生成可逆的脱敏映射文件）</li>
-            <li>4. 点击"选择输出目录"指定脱敏后文件的保存位置</li>
-            <li>5. 点击"开始处理"，预览脱敏效果并确认后执行脱敏</li>
+            <li>4. 点击&quot;选择输出目录&quot;指定脱敏后文件的保存位置</li>
+            <li>5. 点击&quot;开始处理&quot;，预览脱敏效果并确认后执行脱敏</li>
             <li>6. 脱敏完成后，输出目录中将生成 Markdown 脱敏文件（.md）和对照映射文件（.cmap）</li>
           </ol>
         </div>

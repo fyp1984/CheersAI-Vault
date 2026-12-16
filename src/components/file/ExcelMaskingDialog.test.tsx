@@ -321,6 +321,7 @@ test("nextSecondaryPassphraseForKeyMode returns empty for an already-empty value
 test("nextSecondaryPassphraseForKeyMode simulates a full switch-away-and-back cycle ending empty", () => {
   let secondaryPassphrase = "";
   secondaryPassphrase = nextSecondaryPassphraseForKeyMode("SECONDARY_PASSPHRASE", secondaryPassphrase);
+  assert.equal(secondaryPassphrase, "");
   // user types into the field while in SECONDARY_PASSPHRASE mode
   secondaryPassphrase = "fixture-secondary-test-pass-001";
   // switch to mode① (sandbox reused) — must clear immediately

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useRef, useState, useEffect } from 'react';
 import { Download, CheckCircle, AlertCircle, Loader2, Package, Trash2, Brain, ExternalLink, FolderOpen, Lightbulb, Bot, Minimize2, Maximize2 } from 'lucide-react';
 import { tauriCommands } from '@/lib/tauri';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -68,13 +68,6 @@ export default function EnhancedServicesDesktop() {
     aiModel: '',
   });
 
-  useEffect(() => {
-    checkServicesStatus();
-    tauriCommands.getPlatformContext()
-      .then(setPlatformContext)
-      .catch((error) => console.error('Failed to load platform context:', error));
-  }, []);
-
   const isMac = platformContext?.os === 'macos';
   const platformLabel = platformContext?.os === 'macos' ? 'macOS' : platformContext?.os === 'windows' ? 'Windows' : 'Linux';
   const joinPlatformPath = (base: string, child: string) => {
@@ -91,11 +84,13 @@ export default function EnhancedServicesDesktop() {
   const ocrProgressLabel = progressStatus.ocr || (isMac ? '正在准备 macOS OCR 运行时...' : '正在准备 OCR 运行时...');
 
   useEffect(() => {
+    let listening = true;
     const unlistenPromises: Promise<() => void>[] = [];
 
     // 监听 OCR 安装进度
     unlistenPromises.push(
       listen<InstallerProgress>('ocr-install-progress', (event) => {
+        if (!listening) return;
         console.log('OCR install progress:', event.payload);
         setDownloadProgress(prev => ({ ...prev, ocr: event.payload.percentage }));
         setProgressStatus(prev => ({ ...prev, ocr: event.payload.status }));
@@ -105,6 +100,7 @@ export default function EnhancedServicesDesktop() {
     // 监听 OCR 卸载进度
     unlistenPromises.push(
       listen<InstallerProgress>('ocr-uninstall-progress', (event) => {
+        if (!listening) return;
         console.log('OCR uninstall progress:', event.payload);
         setDownloadProgress(prev => ({ ...prev, ocr: event.payload.percentage }));
         setProgressStatus(prev => ({ ...prev, ocr: event.payload.status }));
@@ -114,6 +110,7 @@ export default function EnhancedServicesDesktop() {
     // 监听 Ollama 安装进度
     unlistenPromises.push(
       listen<InstallerProgress>('ollama-install-progress', (event) => {
+        if (!listening) return;
         console.log('Ollama install progress:', event.payload);
         setDownloadProgress(prev => ({ ...prev, aiModel: event.payload.percentage }));
         setProgressStatus(prev => ({ ...prev, aiModel: event.payload.status }));
@@ -123,6 +120,7 @@ export default function EnhancedServicesDesktop() {
     // 监听 Ollama 卸载进度
     unlistenPromises.push(
       listen<InstallerProgress>('ollama-uninstall-progress', (event) => {
+        if (!listening) return;
         console.log('Ollama uninstall progress:', event.payload);
         setDownloadProgress(prev => ({ ...prev, aiModel: event.payload.percentage }));
         setProgressStatus(prev => ({ ...prev, aiModel: event.payload.status }));
@@ -131,15 +129,17 @@ export default function EnhancedServicesDesktop() {
 
     // 清理函数
     return () => {
-      Promise.all(unlistenPromises).then(unlisteners => {
-        unlisteners.forEach(unlisten => unlisten());
-      });
+      listening = false;
+      for (const pending of unlistenPromises) {
+        void pending.then(unlisten => unlisten()).catch(console.error);
+      }
     };
   }, []);
 
-  const checkServicesStatus = async () => {
+  const statusGeneration = useRef(0);
+  const refreshStatus = useCallback(async () => {
+    const generation = ++statusGeneration.current;
     try {
-      setLoading(true);
 
       let ocrInstalled = false;
       let aiModelInstalled = false;
@@ -152,24 +152,28 @@ export default function EnhancedServicesDesktop() {
         console.error('Failed to check OCR:', error);
       }
 
+      if (generation !== statusGeneration.current) return;
       try {
         ollamaInstalled = await tauriCommands.checkOllamaBinaryInstalled();
       } catch (error) {
         console.error('Failed to check Ollama binary:', error);
       }
 
+      if (generation !== statusGeneration.current) return;
       try {
         ollamaRunning = await tauriCommands.checkOllamaServiceRunning();
       } catch (error) {
         console.error('Failed to check Ollama service:', error);
       }
 
+      if (generation !== statusGeneration.current) return;
       try {
         aiModelInstalled = await tauriCommands.checkAiModelInstalled();
       } catch (error) {
         console.error('Failed to check AI model:', error);
       }
 
+      if (generation !== statusGeneration.current) return;
       setServiceStatus({
         ocr: ocrInstalled,
         aiModel: aiModelInstalled,
@@ -177,8 +181,25 @@ export default function EnhancedServicesDesktop() {
         ollamaRunning,
       });
     } finally {
-      setLoading(false);
+      if (generation === statusGeneration.current) setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void refreshStatus();
+    tauriCommands.getPlatformContext()
+      .then(context => { if (active) setPlatformContext(context); })
+      .catch(error => console.error('Failed to load platform context:', error));
+    return () => {
+      active = false;
+      statusGeneration.current += 1;
+    };
+  }, [refreshStatus]);
+
+  const checkServicesStatus = () => {
+    setLoading(true);
+    return refreshStatus();
   };
 
   const handleScanServices = async () => {

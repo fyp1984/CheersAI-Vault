@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -91,7 +91,6 @@ export function VersionUpdateManager() {
   const [backupPath, setBackupPath] = useState<string | null>(null);
   const [downloadedBytes, setDownloadedBytes] = useState(0);
   const [contentLength, setContentLength] = useState(0);
-  const pollTimeoutRef = useRef<number | null>(null);
 
   const versionStatus = useMemo(() => {
     if (!servicePayload) return null;
@@ -102,43 +101,47 @@ export function VersionUpdateManager() {
     );
   }, [currentVersion, servicePayload]);
 
-  const scheduleNextCheck = useCallback((delayMs: number, task: () => Promise<void>) => {
-    if (pollTimeoutRef.current !== null) {
-      window.clearTimeout(pollTimeoutRef.current);
-    }
-    pollTimeoutRef.current = window.setTimeout(() => {
-      void task();
-    }, delayMs);
-  }, []);
-
-  const checkForUpdates = useCallback(async () => {
-    try {
-      const version = await getAppVersion();
-      setCurrentVersion(version);
-
-      const payload = await fetchVersionService();
-      setServicePayload(payload);
-
-      const status = resolveVersionStatus(
-        version,
-        payload.latestVersion,
-        payload.minimumSupportedVersion
-      );
-      if (status.updateAvailable && shouldPrompt(payload.latestVersion, status.forceUpdate)) {
-        setDialogOpen(true);
-      }
-
-      const minutes = Math.max(
-        5,
-        isDesktop ? payload.desktop.pollIntervalMinutes : payload.web.pollIntervalMinutes
-      );
-      scheduleNextCheck(minutes * 60 * 1000, checkForUpdates);
-    } catch {
-      scheduleNextCheck(DEFAULT_POLL_MS, checkForUpdates);
-    }
-  }, [isDesktop, scheduleNextCheck]);
-
   useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    let checking = false;
+
+    async function checkForUpdates() {
+      if (disposed || checking) return;
+      checking = true;
+      window.clearTimeout(timer);
+      let delay = DEFAULT_POLL_MS;
+      try {
+        const version = await getAppVersion();
+        if (disposed) return;
+        setCurrentVersion(version);
+
+        const payload = await fetchVersionService();
+        if (disposed) return;
+        setServicePayload(payload);
+
+        const status = resolveVersionStatus(
+          version,
+          payload.latestVersion,
+          payload.minimumSupportedVersion
+        );
+        if (status.updateAvailable && shouldPrompt(payload.latestVersion, status.forceUpdate)) {
+          setDialogOpen(true);
+        }
+
+        const minutes = Math.max(
+          5,
+          isDesktop ? payload.desktop.pollIntervalMinutes : payload.web.pollIntervalMinutes
+        );
+        delay = minutes * 60 * 1000;
+      } catch {
+        // 服务不可用时按默认间隔重试。
+      } finally {
+        checking = false;
+        if (!disposed) timer = window.setTimeout(checkForUpdates, delay);
+      }
+    }
+
     void checkForUpdates();
 
     const onVisibility = () => {
@@ -150,11 +153,10 @@ export function VersionUpdateManager() {
 
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
-      if (pollTimeoutRef.current !== null) {
-        window.clearTimeout(pollTimeoutRef.current);
-      }
+      disposed = true;
+      window.clearTimeout(timer);
     };
-  }, [checkForUpdates]);
+  }, [isDesktop]);
 
   const handleRemindLater = useCallback(() => {
     if (!servicePayload) return;

@@ -18,24 +18,39 @@ interface TauriBrowserProps {
   onUrlChange?: (url: string) => void;
 }
 
-export default function TauriBrowser({ 
+// The native label is fixed. Wait for the previous owner to release it.
+let webviewLifetime = Promise.resolve();
+
+export default function TauriBrowser(props: TauriBrowserProps) {
+  return <BrowserSession key={props.initialUrl ?? CLOUD_APP_URL} {...props} />;
+}
+
+function BrowserSession({
   initialUrl = CLOUD_APP_URL,
   onUrlChange 
 }: TauriBrowserProps) {
   const [currentUrl, setCurrentUrl] = useState(initialUrl);
   const [inputUrl, setInputUrl] = useState(initialUrl);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
   const webviewRef = useRef<HTMLDivElement>(null);
 
+  const navigation = useRef({ id: 0 });
+
   // 使用 Tauri 的 WebView API
   useEffect(() => {
-    const initWebView = async () => {
+    const navigations = navigation.current;
+    let cancelled = false;
+    let release: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    webviewLifetime = webviewLifetime.then(async () => {
+      if (cancelled) return;
       try {
         // 动态导入 Tauri WebView
         const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+        if (cancelled) return;
         
         // 创建嵌入式 WebView
         const webview = new WebviewWindow("embedded-browser", {
@@ -50,32 +65,36 @@ export default function TauriBrowser({
           parent: "main"
         });
 
-        // 监听 WebView 事件
-        webview.once("tauri://created", () => {
-          console.log("WebView created successfully");
-          setIsLoading(false);
+        const created = await new Promise<boolean>((resolve, reject) => {
+          void webview.once("tauri://created", () => resolve(true)).catch(reject);
+          void webview.once("tauri://error", () => resolve(false)).catch(reject);
         });
-
-        webview.once("tauri://error", (e) => {
-          console.error("WebView creation error:", e);
-          setError("浏览器创建失败");
+        if (!cancelled) {
+          if (!created) setError("浏览器创建失败");
           setIsLoading(false);
-        });
-
+        }
+        if (created) {
+          await released;
+          await webview.destroy();
+        }
       } catch (error) {
-        console.error("Failed to initialize WebView:", error);
+        console.error("WebView lifecycle failed:", error);
+        if (cancelled) return;
         setError("浏览器初始化失败");
         setIsLoading(false);
       }
+    });
+    return () => {
+      cancelled = true;
+      navigations.id++;
+      release();
     };
-
-    setIsLoading(true);
-    initWebView();
   }, [initialUrl]);
 
   const handleNavigate = async (url: string) => {
     if (!url || !url.trim()) return;
     
+    const id = ++navigation.current.id;
     const fullUrl = url.startsWith('http') ? url : `https://${url}`;
     setIsLoading(true);
     setError(null);
@@ -83,23 +102,29 @@ export default function TauriBrowser({
     try {
       // 使用 Tauri 的导航 API
       const { invoke } = await import("@tauri-apps/api/core");
+      if (id !== navigation.current.id) return;
       await invoke("navigate_webview", { url: fullUrl });
       
+      if (id !== navigation.current.id) return;
       setCurrentUrl(fullUrl);
       setInputUrl(fullUrl);
       onUrlChange?.(fullUrl);
     } catch (error) {
+      if (id !== navigation.current.id) return;
       console.error("Navigation failed:", error);
       setError(`导航失败: ${error}`);
     } finally {
-      setIsLoading(false);
+      if (id === navigation.current.id) setIsLoading(false);
     }
   };
 
   const handleGoBack = async () => {
+    const id = ++navigation.current.id;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
+      if (id !== navigation.current.id) return;
       await invoke("webview_go_back");
+      if (id !== navigation.current.id) return;
       setCanGoBack(false);
       setCanGoForward(true);
     } catch (error) {
@@ -108,9 +133,12 @@ export default function TauriBrowser({
   };
 
   const handleGoForward = async () => {
+    const id = ++navigation.current.id;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
+      if (id !== navigation.current.id) return;
       await invoke("webview_go_forward");
+      if (id !== navigation.current.id) return;
       setCanGoForward(false);
       setCanGoBack(true);
     } catch (error) {
@@ -119,8 +147,10 @@ export default function TauriBrowser({
   };
 
   const handleRefresh = async () => {
+    const id = ++navigation.current.id;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
+      if (id !== navigation.current.id) return;
       await invoke("webview_reload");
     } catch (error) {
       console.error("Refresh failed:", error);

@@ -303,7 +303,7 @@ export const sanitizeFileName = (filename: string): string => {
   
   if (platform === 'windows') {
     // Windows 非法字符
-    sanitized = sanitized.replace(/[<>:"|?*\\\/]/g, '_');
+    sanitized = sanitized.replace(/[<>:"|?*\\/]/g, '_');
     
     // Windows 保留名称
     const reservedNames = ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9'];
@@ -313,7 +313,7 @@ export const sanitizeFileName = (filename: string): string => {
     }
   } else {
     // Unix-like 非法字符
-    sanitized = sanitized.replace(/[\/\0]/g, '_');
+    sanitized = sanitized.replace(/[/\0]/g, '_');
   }
   
   // 移除开头和结尾的空格和点
